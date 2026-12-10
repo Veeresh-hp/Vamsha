@@ -10,3 +10,4 @@ if (db.isPostgres) {
   const row = await db.get<{ cnt: number }>("SELECT count(*) as cnt FROM sqlite_master WHERE type='table'");
   console.log(`Vamsha SQLite migrations applied successfully. Tables present: ${row?.cnt ?? 0}`);
 }
+process.exit(0);

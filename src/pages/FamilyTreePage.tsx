@@ -17,8 +17,9 @@ import { calculateRelationship } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest } from '../lib/api';
+import { formatDmyInput, toStorageIso } from '../lib/dateFormat';
 import { FamilyTreeCanvas, type RelativeKind } from '../components/FamilyTreeCanvas';
-import { Avatar, Button, EmptyState, Input, Modal, Select, Skeleton } from '../components/ui';
+import { Avatar, Button, EmptyState, Input, LocationSuggestInput, mergeLocationSuggestions, Modal, Select, Skeleton } from '../components/ui';
 
 export const FamilyTreePage: React.FC = () => {
   const { activeFamily, lang, notify } = useApp();
@@ -249,6 +250,11 @@ export const FamilyTreePage: React.FC = () => {
     return members.filter((m) => ids.includes(m.id));
   }, [relationships, members, targetForAdd]);
 
+  const locationSuggestions = useMemo(
+    () => mergeLocationSuggestions(members.flatMap((m) => [m.currentLocation, m.nativePlace])),
+    [members]
+  );
+
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -352,7 +358,7 @@ export const FamilyTreePage: React.FC = () => {
               body: JSON.stringify({
                 fullName: fatherName.trim(),
                 gender: 'male',
-                dateOfBirth: fatherDob.trim() || null,
+                dateOfBirth: toStorageIso(fatherDob),
                 isLiving: true,
                 childIds: [targetForAdd.id],
               }),
@@ -367,7 +373,7 @@ export const FamilyTreePage: React.FC = () => {
               body: JSON.stringify({
                 fullName: motherName.trim(),
                 gender: 'female',
-                dateOfBirth: motherDob.trim() || null,
+                dateOfBirth: toStorageIso(motherDob),
                 isLiving: true,
                 spouseId: createdFatherId,
                 childIds: [targetForAdd.id],
@@ -427,7 +433,7 @@ export const FamilyTreePage: React.FC = () => {
         const payload: Record<string, unknown> = {
           fullName: quickName.trim(),
           gender: quickGender,
-          dateOfBirth: quickDob.trim() || null,
+          dateOfBirth: toStorageIso(quickDob),
           currentLocation: quickLocation.trim() || null,
           isLiving: quickIsLiving,
           branchId: targetForAdd.branchId || null,
@@ -906,12 +912,26 @@ export const FamilyTreePage: React.FC = () => {
               <div className="rounded-xl border border-[#C1C8C3]/70 p-3 space-y-2.5 dark:border-[#2E3A33]">
                 <div className="text-xs font-bold text-[#193D32] dark:text-[#A5B9A5]">Father (optional)</div>
                 <Input label="Father's Name" value={fatherName} onChange={(e) => setFatherName(e.target.value)} placeholder="e.g. Raghav Rao" />
-                <Input label="Birth Year or Date (optional)" value={fatherDob} onChange={(e) => setFatherDob(e.target.value)} placeholder="e.g. 1972" />
+                <Input
+                  label="Birth Date (DD/MM/YYYY, optional)"
+                  value={fatherDob}
+                  onChange={(e) => setFatherDob(formatDmyInput(e.target.value))}
+                  placeholder="DD/MM/YYYY"
+                  inputMode="numeric"
+                  maxLength={10}
+                />
               </div>
               <div className="rounded-xl border border-[#C1C8C3]/70 p-3 space-y-2.5 dark:border-[#2E3A33]">
                 <div className="text-xs font-bold text-[#9A7A3E] dark:text-[#C4A46A]">Mother (optional)</div>
                 <Input label="Mother's Name" value={motherName} onChange={(e) => setMotherName(e.target.value)} placeholder="e.g. Lakshmi Rao" />
-                <Input label="Birth Year or Date (optional)" value={motherDob} onChange={(e) => setMotherDob(e.target.value)} placeholder="e.g. 1975" />
+                <Input
+                  label="Birth Date (DD/MM/YYYY, optional)"
+                  value={motherDob}
+                  onChange={(e) => setMotherDob(formatDmyInput(e.target.value))}
+                  placeholder="DD/MM/YYYY"
+                  inputMode="numeric"
+                  maxLength={10}
+                />
               </div>
             </div>
           ) : addKind === 'parents' && addMode === 'existing' ? (
@@ -946,7 +966,14 @@ export const FamilyTreePage: React.FC = () => {
                   <option value="other">Other</option>
                   <option value="unknown">Unknown</option>
                 </Select>
-                <Input label="Birth Year / Date" value={quickDob} onChange={(e) => setQuickDob(e.target.value)} placeholder="e.g. 1995 or 1995-05-10" />
+                <Input
+                  label="Birth Date (DD/MM/YYYY)"
+                  value={quickDob}
+                  onChange={(e) => setQuickDob(formatDmyInput(e.target.value))}
+                  placeholder="DD/MM/YYYY"
+                  inputMode="numeric"
+                  maxLength={10}
+                />
               </div>
 
               {addKind === 'child' && targetSpouses.length > 0 && (
@@ -971,7 +998,13 @@ export const FamilyTreePage: React.FC = () => {
 
               {showMoreFields && (
                 <div className="space-y-3 pt-1">
-                  <Input label="City / Village" value={quickLocation} onChange={(e) => setQuickLocation(e.target.value)} />
+                  <LocationSuggestInput
+                    label="City / Village"
+                    value={quickLocation}
+                    onChange={setQuickLocation}
+                    suggestions={locationSuggestions}
+                    placeholder="e.g. Davangere"
+                  />
                   <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                     <input type="checkbox" checked={quickIsLiving} onChange={(e) => setQuickIsLiving(e.target.checked)} />
                     Living person

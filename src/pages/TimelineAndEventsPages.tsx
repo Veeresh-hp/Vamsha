@@ -4,7 +4,19 @@ import { Cake, CalendarHeart, Clock, Heart, MapPin, Plus, Sparkles, Trash2, Uplo
 import type { EventType, FamilyEvent, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { apiRequest, uploadImage } from '../lib/api';
-import { Avatar, Button, EmptyState, Input, Modal, Select, Skeleton, Textarea } from '../components/ui';
+import { formatDmyInput, toStorageIso } from '../lib/dateFormat';
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  Input,
+  LocationSuggestInput,
+  mergeLocationSuggestions,
+  Modal,
+  Select,
+  Skeleton,
+  Textarea,
+} from '../components/ui';
 
 export const TimelinePage: React.FC = () => {
   const { activeFamily, lang, notify } = useApp();
@@ -65,7 +77,7 @@ export const TimelinePage: React.FC = () => {
           title,
           titleKn: titleKn || null,
           eventType,
-          eventDate,
+          eventDate: toStorageIso(eventDate) || eventDate,
           generation: generation ? Number(generation) : null,
           location: location || null,
           description: description || null,
@@ -110,6 +122,11 @@ export const TimelinePage: React.FC = () => {
   ).sort((a, b) => a - b);
 
   const memberById = new Map(members.map((m) => [m.id, m]));
+
+  const locationSuggestions = useMemo(
+    () => mergeLocationSuggestions(members.flatMap((m) => [m.currentLocation, m.nativePlace])),
+    [members]
+  );
 
   if (loading) {
     return (
@@ -301,15 +318,23 @@ export const TimelinePage: React.FC = () => {
               <option value="custom">Custom</option>
             </Select>
             <Input
-              label="Date (YYYY-MM-DD or YYYY) *"
+              label="Date (DD/MM/YYYY) *"
               required
               value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-              placeholder="1954-06-15"
+              onChange={(e) => setEventDate(formatDmyInput(e.target.value))}
+              placeholder="DD/MM/YYYY"
+              inputMode="numeric"
+              maxLength={10}
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Location" value={location} onChange={(e) => setLocation(e.target.value)} />
+            <LocationSuggestInput
+              label="Location"
+              value={location}
+              onChange={setLocation}
+              suggestions={locationSuggestions}
+              placeholder="e.g. Davangere"
+            />
             <Input label="Generation" type="number" value={generation} onChange={(e) => setGeneration(e.target.value)} />
           </div>
           <Textarea label="Description" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />

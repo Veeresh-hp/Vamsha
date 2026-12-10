@@ -1,5 +1,5 @@
-import React from 'react';
-import { Loader2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Loader2, MapPin, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
 
@@ -192,6 +192,88 @@ export const Modal: React.FC<{
 export const Skeleton: React.FC<{ className?: string }> = ({ className }) => (
   <div className={cn('animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800', className)} />
 );
+
+export const DEFAULT_LOCATION_SUGGESTIONS = [
+  'Davangere',
+  'Harihara',
+  'Bengaluru',
+  'Mysuru',
+  'Hubballi',
+  'Dharwad',
+  'Shivamogga',
+  'Chitradurga',
+  'Haveri',
+  'Ranebennur',
+  'Tumakuru',
+  'Mangaluru',
+  'Udupi',
+  'Belagavi',
+  'Hassan',
+  'Gundlupet',
+  'Ballari',
+  'Kalaburagi',
+];
+
+export function mergeLocationSuggestions(extra: Array<string | null | undefined> = []): string[] {
+  const seen = new Set<string>(DEFAULT_LOCATION_SUGGESTIONS);
+  for (const loc of extra) {
+    const trimmed = loc?.trim();
+    if (trimmed) seen.add(trimmed);
+  }
+  return Array.from(seen);
+}
+
+export const LocationSuggestInput: React.FC<{
+  label: string;
+  value: string;
+  onChange: (val: string) => void;
+  suggestions?: string[];
+  placeholder?: string;
+}> = ({ label, value, onChange, suggestions = DEFAULT_LOCATION_SUGGESTIONS, placeholder = 'e.g. Davangere' }) => {
+  const [open, setOpen] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = value.trim().toLowerCase();
+    const list = q ? suggestions.filter((s) => s.toLowerCase().includes(q) && s.toLowerCase() !== q) : suggestions;
+    return list.slice(0, 8);
+  }, [value, suggestions]);
+
+  return (
+    <div className="relative">
+      <Input
+        label={label}
+        value={value}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        placeholder={placeholder}
+        autoComplete="off"
+      />
+      {open && filtered.length > 0 && (
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-[#C1C8C3]/80 bg-white py-1 shadow-lg dark:border-[#2E3A33] dark:bg-[#1E2722]">
+          {filtered.map((loc) => (
+            <button
+              key={loc}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(loc);
+                setOpen(false);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[#252923] hover:bg-[#E2F6E1]/70 dark:text-[#F8F7F2] dark:hover:bg-[#193D32]/60 cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#193D32] dark:text-[#A5B9A5]" />
+              <span className="truncate">{loc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const EmptyState: React.FC<{
   icon: React.ReactNode;

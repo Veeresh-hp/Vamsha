@@ -4,7 +4,7 @@ import { Network, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import type { User } from '../../shared/types';
-import { Button, Card, Input, Select } from '../components/ui';
+import { Button, Card, Input, LocationSuggestInput, Select } from '../components/ui';
 
 export const LoginPage: React.FC = () => {
   const { loginWithToken, notify } = useApp();
@@ -268,11 +268,11 @@ export const SignUpPage: React.FC = () => {
             placeholder="e.g. Kulkarni Family Heritage"
           />
           <div className="grid grid-cols-2 gap-3">
-            <Input
+            <LocationSuggestInput
               label="Origin Village / City"
               value={originVillage}
-              onChange={(e) => setOriginVillage(e.target.value)}
-              placeholder="e.g. Dharwad"
+              onChange={setOriginVillage}
+              placeholder="e.g. Davangere"
             />
             <Select
               label="Preferred Language"

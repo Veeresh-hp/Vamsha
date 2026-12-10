@@ -6,7 +6,21 @@ import { findCommonAncestors } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
-import { Avatar, Badge, Button, Card, EmptyState, Input, Modal, Select, Skeleton, Textarea } from '../components/ui';
+import { formatDmyInput, toStorageIso } from '../lib/dateFormat';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LocationSuggestInput,
+  mergeLocationSuggestions,
+  Modal,
+  Select,
+  Skeleton,
+  Textarea,
+} from '../components/ui';
 
 const PRESET_CATEGORIES = [
   { key: 'historical', label: 'Historical Photographs', pill: 'Historical', pillStyle: 'bg-[#FFEFD7] text-[#412D00]' },
@@ -117,7 +131,7 @@ export const GalleryPage: React.FC = () => {
         title: photoTitle,
         caption: caption || null,
         photoUrl,
-        takenDate: takenDate || null,
+        takenDate: toStorageIso(takenDate),
         location: location || null,
         branchId: branchId || null,
         generation: generation ? Number(generation) : null,
@@ -128,6 +142,8 @@ export const GalleryPage: React.FC = () => {
     setPhotoTitle('');
     setCaption('');
     setPhotoUrl('');
+    setTakenDate('');
+    setLocation('');
     setTaggedIds([]);
     notify('Memory added to Family Heritage Gallery');
     load();
@@ -156,6 +172,11 @@ export const GalleryPage: React.FC = () => {
   };
 
   const albumById = useMemo(() => new Map(albums.map((a) => [a.id, a])), [albums]);
+
+  const locationSuggestions = useMemo(
+    () => mergeLocationSuggestions(members.flatMap((m) => [m.currentLocation, m.nativePlace])),
+    [members]
+  );
 
   const inferCategory = (p: FamilyPhoto) => {
     const albumTitleLower = p.albumId ? albumById.get(p.albumId)?.title.toLowerCase() || '' : '';
@@ -370,8 +391,21 @@ export const GalleryPage: React.FC = () => {
             ))}
           </Select>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Date / Year Taken" value={takenDate} onChange={(e) => setTakenDate(e.target.value)} placeholder="1968 or 2024-12-22" />
-            <Input label="Location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Mysuru" />
+            <Input
+              label="Date Taken (DD/MM/YYYY)"
+              value={takenDate}
+              onChange={(e) => setTakenDate(formatDmyInput(e.target.value))}
+              placeholder="DD/MM/YYYY"
+              inputMode="numeric"
+              maxLength={10}
+            />
+            <LocationSuggestInput
+              label="Location"
+              value={location}
+              onChange={setLocation}
+              suggestions={locationSuggestions}
+              placeholder="e.g. Davangere"
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Select label="Branch" value={branchId} onChange={(e) => setBranchId(e.target.value)}>

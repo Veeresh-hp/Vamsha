@@ -43,7 +43,18 @@ import { computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, getStoredToken } from '../lib/api';
-import { Avatar, Badge, Button, Card, Input, Modal, Select, Skeleton, Textarea } from '../components/ui';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  Input,
+  LocationSuggestInput,
+  Modal,
+  Select,
+  Skeleton,
+  Textarea,
+} from '../components/ui';
 
 export const HeritageReportPage: React.FC = () => {
   const { activeFamily, lang, notify } = useApp();
@@ -889,7 +900,7 @@ export const FamilySettingsPage: React.FC = () => {
               <div className="grid gap-4 sm:grid-cols-3">
                 <Input label="Family Tree Name" value={name} onChange={(e) => setName(e.target.value)} required />
                 <Input label="Family Surname" value={surname} onChange={(e) => setSurname(e.target.value)} />
-                <Input label="Origin Village / City" value={originVillage} onChange={(e) => setOriginVillage(e.target.value)} />
+                <LocationSuggestInput label="Origin Village / City" value={originVillage} onChange={setOriginVillage} placeholder="e.g. Davangere" />
               </div>
               <Textarea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
               <label className="flex items-center gap-2.5 rounded-2xl bg-[#F5F4EF] px-4 py-3 text-xs cursor-pointer dark:bg-[#1E2722]">
@@ -994,7 +1005,7 @@ export const FamilySettingsPage: React.FC = () => {
                   onChange={(e) => setNewFamilyName(e.target.value)}
                   placeholder="e.g. Maternal Heritage"
                 />
-                <Input label="Origin Place" value={newOrigin} onChange={(e) => setNewOrigin(e.target.value)} placeholder="Mysuru" />
+                <LocationSuggestInput label="Origin Place" value={newOrigin} onChange={setNewOrigin} placeholder="e.g. Davangere" />
                 <Button type="submit">Create Family Tree</Button>
               </form>
               <div className="border-t border-[#C1C8C3]/50 pt-4 flex flex-wrap items-center justify-between gap-3 dark:border-[#2A352E]">

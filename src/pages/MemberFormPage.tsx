@@ -1,87 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, MapPin, Save, Sparkles, Upload, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Check, Save, Sparkles, Upload, UserPlus, Users } from 'lucide-react';
 import type { FamilyBranch, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
 import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
-import { Avatar, Button, Input, Select, Skeleton, Textarea } from '../components/ui';
+import {
+  Avatar,
+  Button,
+  Input,
+  LocationSuggestInput,
+  mergeLocationSuggestions,
+  Select,
+  Skeleton,
+  Textarea,
+} from '../components/ui';
 
 const BLOOD_GROUP_OPTIONS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
-
-const KARNATAKA_LOCATIONS = [
-  'Davangere',
-  'Harihara',
-  'Bengaluru',
-  'Mysuru',
-  'Hubballi',
-  'Dharwad',
-  'Shivamogga',
-  'Chitradurga',
-  'Haveri',
-  'Ranebennur',
-  'Tumakuru',
-  'Mangaluru',
-  'Udupi',
-  'Belagavi',
-  'Hassan',
-  'Gundlupet',
-  'Ballari',
-  'Kalaburagi',
-];
-
-const LocationSuggestInput: React.FC<{
-  label: string;
-  value: string;
-  onChange: (val: string) => void;
-  suggestions: string[];
-  placeholder?: string;
-}> = ({ label, value, onChange, suggestions, placeholder }) => {
-  const [open, setOpen] = useState(false);
-
-  const filtered = useMemo(() => {
-    const q = value.trim().toLowerCase();
-    const list = q ? suggestions.filter((s) => s.toLowerCase().includes(q) && s.toLowerCase() !== q) : suggestions;
-    return list.slice(0, 8);
-  }, [value, suggestions]);
-
-  return (
-    <div className="relative">
-      <Input
-        label={label}
-        value={value}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-        }}
-        placeholder={placeholder}
-        autoComplete="off"
-      />
-      {open && filtered.length > 0 && (
-        <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-[#C1C8C3]/80 bg-white py-1 shadow-lg dark:border-[#2E3A33] dark:bg-[#1E2722]">
-          {filtered.map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onChange(loc);
-                setOpen(false);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[#252923] hover:bg-[#E2F6E1]/70 dark:text-[#F8F7F2] dark:hover:bg-[#193D32]/60 cursor-pointer"
-            >
-              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#193D32] dark:text-[#A5B9A5]" />
-              <span className="truncate">{loc}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
 
 export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => {
   const { activeFamily, refreshFamilies, lang, notify } = useApp();
@@ -183,14 +119,48 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
       .finally(() => setLoading(false));
   }, [activeFamily, mode, memberId, notify]);
 
-  const locationSuggestions = useMemo(() => {
-    const seen = new Set<string>(KARNATAKA_LOCATIONS);
-    for (const m of existingMembers) {
-      if (m.currentLocation?.trim()) seen.add(m.currentLocation.trim());
-      if (m.nativePlace?.trim()) seen.add(m.nativePlace.trim());
+  const locationSuggestions = useMemo(
+    () =>
+      mergeLocationSuggestions(
+        existingMembers.flatMap((m) => [m.currentLocation, m.nativePlace])
+      ),
+    [existingMembers]
+  );
+
+  const findSpouseOfMember = (targetId: string, preferredGender: 'male' | 'female') => {
+    const spouseRels = existingRelationships.filter(
+      (r) => r.type === 'spouse' && (r.memberAId === targetId || r.memberBId === targetId)
+    );
+    // Prefer active married partners first
+    spouseRels.sort((a, b) => (a.subtype === 'married' ? -1 : b.subtype === 'married' ? 1 : 0));
+    for (const rel of spouseRels) {
+      const otherId = rel.memberAId === targetId ? rel.memberBId : rel.memberAId;
+      if (otherId === memberId) continue;
+      const partner = existingMembers.find((m) => m.id === otherId);
+      if (partner && (partner.gender === preferredGender || partner.gender === 'unknown')) {
+        return partner.id;
+      }
     }
-    return Array.from(seen);
-  }, [existingMembers]);
+    return '';
+  };
+
+  const handleFatherChange = (nextFatherId: string) => {
+    setFatherId(nextFatherId);
+    if (!nextFatherId) return;
+    const autoMotherId = findSpouseOfMember(nextFatherId, 'female');
+    if (autoMotherId) {
+      setMotherId(autoMotherId);
+    }
+  };
+
+  const handleMotherChange = (nextMotherId: string) => {
+    setMotherId(nextMotherId);
+    if (!nextMotherId || fatherId) return;
+    const autoFatherId = findSpouseOfMember(nextMotherId, 'male');
+    if (autoFatherId) {
+      setFatherId(autoFatherId);
+    }
+  };
 
   const handleSpouseChange = (nextSpouseId: string) => {
     setSpouseId(nextSpouseId);
@@ -485,24 +455,24 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Select label={t.memberForm.father} value={fatherId} onChange={(e) => setFatherId(e.target.value)}>
+              <Select label={t.memberForm.father} value={fatherId} onChange={(e) => handleFatherChange(e.target.value)}>
                 <option value="">— Unknown / Connect Later —</option>
                 {selectableOthers
                   .filter((m) => m.gender === 'male' || m.gender === 'unknown')
                   .map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.fullName} {m.dateOfBirth ? `(${m.dateOfBirth.slice(0, 4)})` : ''}
+                      {m.fullName} {m.dateOfBirth ? `(${extractYearFromDate(m.dateOfBirth) || m.dateOfBirth})` : ''}
                     </option>
                   ))}
               </Select>
 
-              <Select label={t.memberForm.mother} value={motherId} onChange={(e) => setMotherId(e.target.value)}>
+              <Select label={t.memberForm.mother} value={motherId} onChange={(e) => handleMotherChange(e.target.value)}>
                 <option value="">— Unknown / Connect Later —</option>
                 {selectableOthers
                   .filter((m) => m.gender === 'female' || m.gender === 'unknown')
                   .map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.fullName} {m.dateOfBirth ? `(${m.dateOfBirth.slice(0, 4)})` : ''}
+                      {m.fullName} {m.dateOfBirth ? `(${extractYearFromDate(m.dateOfBirth) || m.dateOfBirth})` : ''}
                     </option>
                   ))}
               </Select>

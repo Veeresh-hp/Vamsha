@@ -1,0 +1,1240 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { jsPDF } from 'jspdf';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Languages,
+  Lock,
+  Mail,
+  Plus,
+  Printer,
+  Settings,
+  Share2,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  ActivityLog,
+  CustomKinshipTerms,
+  FamilyBranch,
+  FamilyEvent,
+  FamilyMember,
+  FamilyRole,
+  Invitation,
+  MissingInfoIssue,
+  Relationship,
+  ShareLink,
+  UserPermission,
+} from '../../shared/types';
+import { computeGenerations } from '../../shared/relationshipEngine';
+import { useApp } from '../context/AppContext';
+import { getT } from '../i18n/translations';
+import { apiRequest, getStoredToken } from '../lib/api';
+import { Avatar, Badge, Button, Card, Input, Modal, Select, Skeleton, Textarea } from '../components/ui';
+
+export const HeritageReportPage: React.FC = () => {
+  const { activeFamily, lang, notify } = useApp();
+  const isKn = lang === 'kn';
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [relationships, setRelationships] = useState<Relationship[]>([]);
+  const [branches, setBranches] = useState<FamilyBranch[]>([]);
+  const [events, setEvents] = useState<FamilyEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!activeFamily) return;
+    setLoading(true);
+    Promise.all([
+      apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(`/api/families/${activeFamily.id}/members`),
+      apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
+      apiRequest<{ events: FamilyEvent[] }>(`/api/families/${activeFamily.id}/events`),
+    ])
+      .then(([mRes, bRes, eRes]) => {
+        setMembers(mRes.members);
+        setRelationships(mRes.relationships);
+        setBranches(bRes.branches);
+        setEvents(eRes.events);
+      })
+      .finally(() => setLoading(false));
+  }, [activeFamily]);
+
+  const gens = computeGenerations(members, relationships);
+  const byGen = new Map<number, FamilyMember[]>();
+  for (const m of members) {
+    const g = gens.get(m.id) ?? m.generation ?? 1;
+    const arr = byGen.get(g) || [];
+    arr.push(m);
+    byGen.set(g, arr);
+  }
+  const genNumbers = Array.from(byGen.keys()).sort((a, b) => a - b);
+
+  const exportCsv = async () => {
+    if (!activeFamily) return;
+    const res = await fetch(`/api/families/${activeFamily.id}/export/csv`, {
+      headers: { Authorization: `Bearer ${getStoredToken()}` },
+    });
+    const text = await res.text();
+    const blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeFamily.name}-members.csv`;
+    a.click();
+    notify('CSV exported');
+  };
+
+  const exportPdfReport = () => {
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+    let y = 48;
+    pdf.setFontSize(18);
+    pdf.text(`${activeFamily?.name || 'Vamsha'} – Family Heritage Report`, 40, y);
+    y += 22;
+    pdf.setFontSize(10);
+    pdf.text(`Origin: ${activeFamily?.originVillage || 'N/A'} | Members: ${members.length} | Generations: ${genNumbers.length}`, 40, y);
+    y += 24;
+
+    for (const g of genNumbers) {
+      if (y > 760) {
+        pdf.addPage();
+        y = 48;
+      }
+      pdf.setFontSize(13);
+      pdf.text(`Generation ${g}`, 40, y);
+      y += 16;
+      pdf.setFontSize(10);
+      for (const m of byGen.get(g) || []) {
+        if (y > 780) {
+          pdf.addPage();
+          y = 48;
+        }
+        const line = `• ${m.fullName} (${m.gender}) ${m.dateOfBirth ? `b. ${m.dateOfBirth}` : ''} ${m.currentLocation ? `- ${m.currentLocation}` : ''}`;
+        pdf.text(line, 52, y);
+        y += 14;
+      }
+      y += 10;
+    }
+
+    pdf.save(`${activeFamily?.name || 'vamsha'}-heritage-report.pdf`);
+    notify('Heritage report PDF generated');
+  };
+
+  if (loading) return <Skeleton className="mx-auto max-w-5xl h-96 rounded-2xl" />;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="no-print flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFEFD7] px-3 py-0.5 text-xs font-medium text-[#412D00]">
+            <FileText className="h-3.5 w-3.5 text-[#9A7A3E]" /> Archive Export
+          </span>
+          <h1 className="font-editorial mt-2 text-3xl font-semibold text-[#252923] sm:text-4xl dark:text-white">
+            {isKn ? 'ಕುಟುಂಬ ಇತಿಹಾಸ ವರದಿ' : 'Family Heritage Report'}
+          </h1>
+          <p className="mt-1 text-sm text-[#414845] dark:text-[#C1C8C3]">
+            Complete chronological &amp; generational family heritage archive.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={exportCsv}>
+            <FileSpreadsheet className="h-4 w-4" /> Export CSV
+          </Button>
+          <Button variant="outline" size="sm" onClick={exportPdfReport}>
+            <Download className="h-4 w-4" /> Export PDF
+          </Button>
+          <Button size="sm" onClick={() => window.print()}>
+            <Printer className="h-4 w-4" /> Print Report
+          </Button>
+        </div>
+      </div>
+
+      <Card className="p-8 space-y-8">
+        <div className="border-b border-[#C1C8C3]/50 pb-6 dark:border-[#2A352E]">
+          <span className="inline-block rounded-full bg-[#FFEFD7] px-3 py-0.5 text-xs font-medium text-[#412D00]">
+            Vamsha Family Heritage Document
+          </span>
+          <h2 className="font-editorial mt-2 text-3xl font-semibold">{activeFamily?.name}</h2>
+          <p className="font-mono-heritage mt-1 text-xs text-[#414845] dark:text-[#A5B9A5]">
+            Origin: {activeFamily?.originVillage || '—'} • {members.length} Members • {genNumbers.length} Generations •{' '}
+            {branches.length} Branches
+          </p>
+          {activeFamily?.description && (
+            <p className="mt-3 text-sm text-[#414845] dark:text-[#C1C8C3]">{activeFamily.description}</p>
+          )}
+        </div>
+
+        {genNumbers.map((g) => (
+          <div key={g} className="space-y-3">
+            <h3 className="font-editorial text-2xl font-semibold text-[#193D32] dark:text-[#E2F6E1]">
+              Generation {g}
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(byGen.get(g) || []).map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-start gap-3 rounded-2xl border border-[#C1C8C3]/60 bg-[#F5F4EF] p-3.5 dark:border-[#2E3A33] dark:bg-[#1E2722]"
+                >
+                  <Avatar name={m.fullName} src={m.photoUrl} gender={m.gender} size="md" />
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-bold text-sm">{m.fullName}</div>
+                    <div className="font-mono-heritage text-[#414845] dark:text-[#A5B9A5]">
+                      {[m.dateOfBirth ? `Born ${m.dateOfBirth}` : null, m.dateOfDeath ? `Died ${m.dateOfDeath}` : null]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </div>
+                    <div className="text-[#414845] dark:text-[#C1C8C3]">
+                      {[m.occupation, m.currentLocation || m.nativePlace].filter(Boolean).join(' • ')}
+                    </div>
+                    {m.biography && <p className="pt-1 text-[#414845] dark:text-[#C1C8C3]">{m.biography}</p>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {events.length > 0 && (
+          <div className="space-y-3 border-t border-[#C1C8C3]/50 pt-6 dark:border-[#2A352E]">
+            <h3 className="font-editorial text-2xl font-semibold">Recorded Historical Milestones</h3>
+            <ul className="space-y-2 text-sm">
+              {events.map((ev) => (
+                <li key={ev.id}>
+                  <span className="font-mono-heritage font-semibold text-[#193D32] dark:text-[#A5B9A5]">
+                    {ev.eventDate}
+                  </span>{' '}
+                  — {ev.title} {ev.location ? `(${ev.location})` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+};
+
+/**
+ * Reusable Member Permissions & Invitations Panel used inside both FamilySettingsPage and UserManagementPage
+ */
+const PermissionsPanel: React.FC = () => {
+  const { activeFamily, refreshFamilies, lang, notify } = useApp();
+  const isKn = lang === 'kn';
+  const [permissions, setPermissions] = useState<UserPermission[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<FamilyRole>('editor');
+  const [inviteMemberId, setInviteMemberId] = useState('');
+
+  const load = async () => {
+    if (!activeFamily) return;
+    setLoading(true);
+    try {
+      const [uRes, mRes] = await Promise.all([
+        apiRequest<{ permissions: UserPermission[]; invitations: Invitation[] }>(`/api/families/${activeFamily.id}/users`),
+        apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
+      ]);
+      setPermissions(uRes.permissions);
+      setInvitations(uRes.invitations);
+      setMembers(mRes.members);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFamily?.id]);
+
+  const sendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFamily) return;
+    try {
+      await apiRequest(`/api/families/${activeFamily.id}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole, linkedMemberId: inviteMemberId || null }),
+      });
+      setInviteEmail('');
+      notify('Invitation link generated!');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const updatePerm = async (permId: string, role: FamilyRole, linkedMemberId: string | null) => {
+    if (!activeFamily) return;
+    await apiRequest(`/api/families/${activeFamily.id}/permissions/${permId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role, linkedMemberId }),
+    });
+    await refreshFamilies(activeFamily.id);
+    notify('Member permission updated');
+    load();
+  };
+
+  if (loading) return <Skeleton className="h-64 w-full rounded-2xl" />;
+  const isAdmin = activeFamily?.role === 'owner' || activeFamily?.role === 'admin';
+
+  return (
+    <div className="space-y-6">
+      {isAdmin && (
+        <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-4 dark:border-[#2A352E] dark:bg-[#171E1A]">
+          <h2 className="font-editorial text-2xl font-semibold flex items-center gap-2 text-[#252923] dark:text-white">
+            <UserPlus className="h-5 w-5 text-[#193D32] dark:text-[#A5B9A5]" />
+            {isKn ? 'ಕುಟುಂಬ ಸದಸ್ಯರನ್ನು ಆಹ್ವಾನಿಸಿ' : 'Invite Family Member'}
+          </h2>
+          <form onSubmit={sendInvite} className="grid gap-3 sm:grid-cols-4 items-end">
+            <Input
+              label="Relative's Email *"
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="relative@family.com"
+            />
+            <Select label="Permission Role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as FamilyRole)}>
+              <option value="admin">Family Admin</option>
+              <option value="editor">Editor</option>
+              <option value="viewer">Viewer (Read-Only)</option>
+            </Select>
+            <Select label="Link to Member Profile" value={inviteMemberId} onChange={(e) => setInviteMemberId(e.target.value)}>
+              <option value="">— Optional —</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.fullName}
+                </option>
+              ))}
+            </Select>
+            <Button type="submit">Generate Invite Link</Button>
+          </form>
+        </div>
+      )}
+
+      <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-4 dark:border-[#2A352E] dark:bg-[#171E1A]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-editorial text-2xl font-semibold text-[#252923] dark:text-white">
+              {isKn ? 'ಸದಸ್ಯರ ಅನುಮತಿಗಳು ಮತ್ತು ಪ್ರೊಫೈಲ್ ಲಿಂಕ್' : 'Member Permissions & Linked Profiles'}
+            </h2>
+            <p className="text-xs text-[#414845] dark:text-[#A5B9A5]">
+              Assign Owner, Admin, Editor, or Viewer roles and link each user to their tree node for “You” kinship perspective.
+            </p>
+          </div>
+          <span className="rounded-full bg-[#E2F6E1] px-3 py-1 text-xs font-medium text-[#12362C]">
+            {permissions.length} Collaborator(s)
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {permissions.map((p) => (
+            <div
+              key={p.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C1C8C3]/50 bg-[#F5F4EF] p-4 dark:border-[#2E3A33] dark:bg-[#1E2722]"
+            >
+              <div className="flex items-center gap-3">
+                <Avatar name={p.userName || 'User'} size="md" />
+                <div>
+                  <div className="font-semibold text-sm text-[#252923] dark:text-white">{p.userName}</div>
+                  <div className="font-mono-heritage text-xs text-[#414845] dark:text-[#A5B9A5]">{p.userEmail}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin ? (
+                  <>
+                    <select
+                      value={p.role}
+                      disabled={p.role === 'owner'}
+                      onChange={(e) => updatePerm(p.id, e.target.value as FamilyRole, p.linkedMemberId || null)}
+                      className="rounded-full border border-[#C1C8C3] bg-white px-3.5 py-1.5 text-xs font-semibold dark:border-[#2E3A33] dark:bg-[#171E1A]"
+                    >
+                      <option value="owner">Family Owner</option>
+                      <option value="admin">Family Admin</option>
+                      <option value="editor">Editor</option>
+                      <option value="viewer">Viewer</option>
+                    </select>
+                    <select
+                      value={p.linkedMemberId || ''}
+                      onChange={(e) => updatePerm(p.id, p.role, e.target.value || null)}
+                      className="rounded-full border border-[#C1C8C3] bg-white px-3.5 py-1.5 text-xs font-medium dark:border-[#2E3A33] dark:bg-[#171E1A]"
+                    >
+                      <option value="">No Linked Tree Profile</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          Linked: {m.fullName}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : (
+                  <span className="rounded-full bg-[#E2F6E1] px-3 py-1 text-xs font-semibold capitalize text-[#12362C]">
+                    {p.role}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {invitations.length > 0 && (
+        <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-3 dark:border-[#2A352E] dark:bg-[#171E1A]">
+          <h2 className="font-editorial text-xl font-semibold text-[#252923] dark:text-white">
+            Pending &amp; Sent Invitations
+          </h2>
+          {invitations.map((inv) => {
+            const link = `${window.location.origin}/invite/${inv.token}`;
+            return (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F4EF] p-3.5 text-xs dark:bg-[#1E2722]"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#252923] dark:text-white">{inv.email}</span>
+                  <span className="rounded-full bg-[#E2F6E1] px-2.5 py-0.5 font-medium text-[#12362C]">{inv.role}</span>
+                  <span className="rounded-full bg-[#FFEFD7] px-2.5 py-0.5 font-medium text-[#412D00]">{inv.status}</span>
+                </div>
+                {inv.status === 'pending' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(link);
+                      notify('Invitation link copied!');
+                    }}
+                  >
+                    <Copy className="h-3 w-3" /> Copy Invite Link
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const FamilySettingsPage: React.FC = () => {
+  const { user, activeFamily, refreshFamilies, lang, notify } = useApp();
+  const isKn = lang === 'kn';
+  const [searchParams] = useSearchParams();
+
+  const [permissions, setPermissions] = useState<UserPermission[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [shares, setShares] = useState<ShareLink[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [name, setName] = useState('');
+  const [surname, setSurname] = useState('');
+  const [originVillage, setOriginVillage] = useState('');
+  const [description, setDescription] = useState('');
+  const [isPublic, setIsPublic] = useState(false);
+  const [kinshipTerms, setKinshipTerms] = useState<CustomKinshipTerms>({});
+
+  // Language & Privacy Preference Toggles (persisted in customKinshipTerms JSON)
+  const [bilingualKinship, setBilingualKinship] = useState(true);
+  const [requireAdminApproval, setRequireAdminApproval] = useState(true);
+  const [protectLivingBirthDates, setProtectLivingBirthDates] = useState(false);
+
+  // Modals & Expandable Advanced Vault Config
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<FamilyRole>('editor');
+  const [inviteMemberId, setInviteMemberId] = useState('');
+  const [sendingInvite, setSendingInvite] = useState(false);
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingVault, setDeletingVault] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(searchParams.get('new')));
+
+  const [newFamilyName, setNewFamilyName] = useState('');
+  const [newOrigin, setNewOrigin] = useState('');
+
+  const loadSettingsData = async () => {
+    if (!activeFamily) return;
+    setLoading(true);
+    try {
+      const [uRes, mRes] = await Promise.all([
+        apiRequest<{ permissions: UserPermission[]; invitations: Invitation[] }>(`/api/families/${activeFamily.id}/users`),
+        apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
+      ]);
+      setPermissions(uRes.permissions);
+      setInvitations(uRes.invitations);
+      setMembers(mRes.members);
+      if (activeFamily.role === 'owner' || activeFamily.role === 'admin') {
+        apiRequest<{ shares: ShareLink[] }>(`/api/families/${activeFamily.id}/shares`)
+          .then((res) => setShares(res.shares))
+          .catch(() => {});
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeFamily) return;
+    setName(activeFamily.name);
+    setSurname(activeFamily.surname || '');
+    setOriginVillage(activeFamily.originVillage || '');
+    setDescription(activeFamily.description || '');
+    setIsPublic(activeFamily.isPublic);
+    const terms = (activeFamily.customKinshipTerms || {}) as Record<string, string | undefined>;
+    setKinshipTerms(activeFamily.customKinshipTerms || {});
+    setBilingualKinship(terms.pref_bilingual_kinship !== 'false');
+    setRequireAdminApproval(terms.pref_require_approval !== 'false');
+    setProtectLivingBirthDates(terms.pref_protect_dob === 'true');
+    loadSettingsData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFamily?.id]);
+
+  const togglePreference = async (
+    key: 'pref_bilingual_kinship' | 'pref_require_approval' | 'pref_protect_dob',
+    nextVal: boolean,
+    setter: React.Dispatch<React.SetStateAction<boolean>>
+  ) => {
+    if (!activeFamily) return;
+    setter(nextVal);
+    try {
+      const nextTerms = {
+        ...(activeFamily.customKinshipTerms as Record<string, string>),
+        [key]: String(nextVal),
+      };
+      await apiRequest(`/api/families/${activeFamily.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ customKinshipTerms: nextTerms }),
+      });
+      await refreshFamilies(activeFamily.id);
+      notify(isKn ? 'ಆದ್ಯತೆಯನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ' : 'Preference updated');
+    } catch (err: any) {
+      setter(!nextVal);
+      notify(err.message, 'error');
+    }
+  };
+
+  const updatePerm = async (permId: string, role: FamilyRole, linkedMemberId: string | null) => {
+    if (!activeFamily) return;
+    try {
+      await apiRequest(`/api/families/${activeFamily.id}/permissions/${permId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role, linkedMemberId }),
+      });
+      await refreshFamilies(activeFamily.id);
+      notify(isKn ? 'ಸದಸ್ಯರ ಅನುಮತಿ ನವೀಕರಿಸಲಾಗಿದೆ' : 'Member permission updated');
+      loadSettingsData();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const sendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFamily) return;
+    setSendingInvite(true);
+    try {
+      await apiRequest(`/api/families/${activeFamily.id}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole, linkedMemberId: inviteMemberId || null }),
+      });
+      setInviteEmail('');
+      setInviteMemberId('');
+      notify('Invitation link generated!');
+      await loadSettingsData();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setSendingInvite(false);
+    }
+  };
+
+  const handleDeleteVault = async () => {
+    if (!activeFamily) return;
+    setDeletingVault(true);
+    try {
+      await apiRequest(`/api/families/${activeFamily.id}`, { method: 'DELETE' });
+      setDeleteModalOpen(false);
+      notify('Family vault removed');
+      await refreshFamilies();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setDeletingVault(false);
+    }
+  };
+
+  const saveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFamily) return;
+    try {
+      await apiRequest(`/api/families/${activeFamily.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name,
+          surname: surname || null,
+          originVillage: originVillage || null,
+          description: description || null,
+          isPublic,
+          customKinshipTerms: {
+            ...(kinshipTerms as Record<string, string>),
+            pref_bilingual_kinship: String(bilingualKinship),
+            pref_require_approval: String(requireAdminApproval),
+            pref_protect_dob: String(protectLivingBirthDates),
+          },
+        }),
+      });
+      await refreshFamilies(activeFamily.id);
+      notify('Family settings & Kannada kinship terms saved');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const createNewFamily = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ family: { id: string } }>('/api/families', {
+        method: 'POST',
+        body: JSON.stringify({ name: newFamilyName, originVillage: newOrigin || undefined }),
+      });
+      setNewFamilyName('');
+      setNewOrigin('');
+      await refreshFamilies(res.family.id);
+      notify('Created new family tree!');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const createShareLink = async () => {
+    if (!activeFamily) return;
+    const res = await apiRequest<{ share: ShareLink }>(`/api/families/${activeFamily.id}/shares`, {
+      method: 'POST',
+      body: JSON.stringify({ label: 'Read-Only Family Tree Link', allowExport: false }),
+    });
+    setShares((prev) => [res.share, ...prev]);
+    notify('Read-only share link created');
+  };
+
+  const revokeShare = async (id: string) => {
+    if (!activeFamily) return;
+    await apiRequest(`/api/families/${activeFamily.id}/shares/${id}`, { method: 'DELETE' });
+    setShares((prev) => prev.filter((s) => s.id !== id));
+    notify('Share link revoked');
+  };
+
+  const loadSampleTree = async () => {
+    const res = await apiRequest<{ family: { id: string } }>('/api/families/seed-demo/create', { method: 'POST' });
+    await refreshFamilies(res.family.id);
+    notify('Sample demo family tree created for testing!');
+  };
+
+  if (loading && permissions.length === 0) {
+    return <Skeleton className="mx-auto max-w-3xl h-[620px] rounded-3xl" />;
+  }
+
+  const isAdmin = activeFamily?.role === 'owner' || activeFamily?.role === 'admin';
+  const memberById = new Map(members.map((m) => [m.id, m]));
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-5 pb-8">
+      {/* Page Header */}
+      <h1 className="font-editorial text-2xl sm:text-3xl font-semibold tracking-tight text-[#252923] dark:text-white">
+        {isKn ? 'ಕುಟುಂಬದ ಸೆಟ್ಟಿಂಗ್‌ಗಳು ಮತ್ತು ಸದಸ್ಯರ ಅನುಮತಿಗಳು' : 'Family Settings & Member Permissions'}
+      </h1>
+
+      {/* Card 1: Family Vault Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#C1C8C3]/60 bg-white px-6 py-5 shadow-xs dark:border-[#2A352E] dark:bg-[#171E1A]">
+        <div className="flex items-center gap-4">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#193D32] text-white shadow-xs">
+            <Shield className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="font-editorial text-xl font-semibold text-[#252923] dark:text-white">
+              {activeFamily?.name || 'Family Vault'}
+            </h2>
+            <p className="mt-0.5 text-xs text-[#414845] dark:text-[#A5B9A5]">
+              {isPublic ? 'Public Family Tree' : 'Private Invite-Only Tree'} • {members.length} Members
+              {activeFamily?.originVillage ? ` • ${activeFamily.originVillage}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setInviteOpen(true)}
+          className="inline-flex items-center gap-2 rounded-full bg-[#193D32] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#12362C] transition-colors cursor-pointer"
+        >
+          <Mail className="h-3.5 w-3.5" />
+          {isKn ? 'ಸಂಬಂಧಿಯನ್ನು ಆಹ್ವಾನಿಸಿ' : 'Invite Relative'}
+        </button>
+      </div>
+
+      {/* Card 2: Language & Privacy Preferences */}
+      <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 sm:p-7 shadow-xs dark:border-[#2A352E] dark:bg-[#171E1A]">
+        <h2 className="font-editorial mb-3 text-[22px] font-semibold text-[#252923] dark:text-white">
+          {isKn ? 'ಭಾಷೆ ಮತ್ತು ಗೌಪ್ಯತೆ ಆದ್ಯತೆಗಳು' : 'Language & Privacy Preferences'}
+        </h2>
+
+        <div className="divide-y divide-[#C1C8C3]/45 dark:divide-[#2A352E]">
+          {[
+            {
+              key: 'pref_bilingual_kinship' as const,
+              title: isKn ? 'ದ್ವಿಭಾಷಾ ಸಂಬಂಧ ಪ್ರದರ್ಶನ (English + ಕನ್ನಡ)' : 'Bilingual Kinship Display (English + ಕನ್ನಡ)',
+              desc: isKn
+                ? 'ವೃಕ್ಷದಾದ್ಯಂತ ಇಂಗ್ಲಿಷ್ ಜೊತೆಗೆ ಕನ್ನಡ ಸಂಬಂಧದ ಪದಗಳನ್ನು ತೋರಿಸಿ.'
+                : 'Show authentic Kannada kinship labels alongside English titles across the tree.',
+              checked: bilingualKinship,
+              setter: setBilingualKinship,
+            },
+            {
+              key: 'pref_require_approval' as const,
+              title: isKn ? 'ಹೊಸ ಸದಸ್ಯರಿಗೆ ನಿರ್ವಾಹಕರ ಅನುಮೋದನೆ ಅಗತ್ಯ' : 'Require Admin Approval for New Members',
+              desc: isKn
+                ? 'ಸಂಪಾದಕರು ಸೇರಿಸಿದ ಹೊಸ ಸದಸ್ಯರನ್ನು ಪ್ರಕಟಿಸುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ.'
+                : 'Review additions submitted by Editor-level relatives before publishing.',
+              checked: requireAdminApproval,
+              setter: setRequireAdminApproval,
+            },
+            {
+              key: 'pref_protect_dob' as const,
+              title: isKn ? 'ಜೀವಂತ ಸದಸ್ಯರ ಜನ್ಮ ದಿನಾಂಕವನ್ನು ರಕ್ಷಿಸಿ' : "Protect Living Members' Birth Dates",
+              desc: isKn
+                ? 'ದೂರದ ಶಾಖೆಗಳಿಗೆ ಜನ್ಮ ವರ್ಷವನ್ನು ಮಾತ್ರ ತೋರಿಸಿ.'
+                : 'Show only birth year to extended branches outside immediate family.',
+              checked: protectLivingBirthDates,
+              setter: setProtectLivingBirthDates,
+            },
+          ].map((pref) => (
+            <div key={pref.key} className="flex items-center justify-between gap-4 py-4 first:pt-2 last:pb-1">
+              <div>
+                <div className="text-sm font-semibold text-[#252923] dark:text-white">{pref.title}</div>
+                <p className="mt-0.5 text-xs text-[#414845] dark:text-[#A5B9A5]">{pref.desc}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={pref.checked}
+                aria-label={pref.title}
+                onClick={() => togglePreference(pref.key, !pref.checked, pref.setter)}
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                  pref.checked
+                    ? 'bg-[#193D32] text-white'
+                    : 'border border-[#C1C8C3] bg-white hover:border-[#193D32] dark:border-[#3A473E] dark:bg-[#1E2722]'
+                }`}
+              >
+                {pref.checked && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Card 3: Member Permissions */}
+      <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 sm:p-7 space-y-4 shadow-xs dark:border-[#2A352E] dark:bg-[#171E1A]">
+        <h2 className="font-editorial text-[22px] font-semibold text-[#252923] dark:text-white">
+          {isKn ? 'ಸದಸ್ಯರ ಅನುಮತಿಗಳು' : 'Member Permissions'}
+        </h2>
+
+        <div className="space-y-2.5">
+          {permissions.map((p) => {
+            const linkedMember = p.linkedMemberId ? memberById.get(p.linkedMemberId) : undefined;
+            const isCurrentUser = p.userId === user?.id;
+            const displayName = linkedMember?.fullName || p.userName || 'Member';
+            const subtitle =
+              p.role === 'owner'
+                ? `Vault Custodian • ${p.userEmail || 'ananya@vamsha.in'}`
+                : [linkedMember?.occupation || (p.role === 'admin' ? 'Family Historian' : 'Collaborator'), linkedMember?.currentLocation || linkedMember?.nativePlace || p.userEmail]
+                    .filter(Boolean)
+                    .join(' • ');
+
+            return (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F5F4EF] px-4 py-3.5 dark:bg-[#1E2722]"
+              >
+                <div className="flex items-center gap-3.5">
+                  <Avatar name={displayName} src={linkedMember?.photoUrl} gender={linkedMember?.gender} size="md" />
+                  <div>
+                    <div className="text-sm font-semibold text-[#252923] dark:text-white">
+                      {displayName}
+                      {isCurrentUser && !displayName.includes('(You)') ? ' (You)' : ''}
+                    </div>
+                    <div className="text-xs text-[#414845] dark:text-[#A5B9A5]">{subtitle}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {p.role === 'owner' ? (
+                    <span className="rounded-full bg-[#D3E8D3] px-3.5 py-1 text-xs font-semibold text-[#12362C]">
+                      Admin
+                    </span>
+                  ) : isAdmin ? (
+                    <select
+                      aria-label={`Permission for ${displayName}`}
+                      value={p.role}
+                      onChange={(e) => updatePerm(p.id, e.target.value as FamilyRole, p.linkedMemberId || null)}
+                      className="rounded-full border border-[#C1C8C3]/90 bg-white px-3.5 py-1 text-xs font-medium text-[#252923] focus:border-[#193D32] focus:outline-none cursor-pointer dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-white"
+                    >
+                      <option value="admin">Admin</option>
+                      <option value="editor">Editor</option>
+                      <option value="viewer">Viewer</option>
+                    </select>
+                  ) : (
+                    <span className="rounded-full border border-[#C1C8C3]/80 bg-white px-3.5 py-1 text-xs font-medium capitalize text-[#252923] dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-white">
+                      {p.role}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {invitations.filter((i) => i.status === 'pending').length > 0 && (
+          <div className="pt-2 space-y-2 border-t border-[#C1C8C3]/40 dark:border-[#2A352E]">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#717975]">
+              Pending Invitations
+            </div>
+            {invitations
+              .filter((i) => i.status === 'pending')
+              .map((inv) => {
+                const link = `${window.location.origin}/invite/${inv.token}`;
+                return (
+                  <div
+                    key={inv.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#C1C8C3]/50 bg-[#F8F7F2] px-3.5 py-2.5 text-xs dark:border-[#2E3A33] dark:bg-[#141A16]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-[#252923] dark:text-white">{inv.email}</span>
+                      <span className="rounded-full bg-[#FFEFD7] px-2 py-0.5 text-[10px] font-semibold capitalize text-[#412D00]">
+                        {inv.role}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(link);
+                        notify('Invitation link copied!');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#C1C8C3] bg-white px-3 py-1 text-[11px] font-medium hover:border-[#193D32] cursor-pointer dark:border-[#2E3A33] dark:bg-[#1E2722]"
+                    >
+                      <Copy className="h-3 w-3" /> Copy Link
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        )}
+      </div>
+
+      {/* Card 4: Danger Zone — Archive or Delete Family Vault */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#EA9B96]/80 bg-[#FDF5F4] px-6 py-4 dark:border-rose-900/60 dark:bg-rose-950/25">
+        <div>
+          <h3 className="font-editorial text-lg font-semibold text-[#BA1A1A] dark:text-rose-400">
+            {isKn ? 'ಕುಟುಂಬದ ವಾಲ್ಟ್ ಅಳಿಸಿ ಅಥವಾ ಆರ್ಕೈವ್ ಮಾಡಿ' : 'Archive or Delete Family Vault'}
+          </h3>
+          <p className="mt-0.5 text-xs text-[#7F3A36] dark:text-rose-300/80">
+            Transfer custodianship before removing the {activeFamily?.name || 'family'} tree.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setDeleteModalOpen(true)}
+          className="rounded-full bg-[#BA1A1A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#93000A] transition-colors cursor-pointer"
+        >
+          {isKn ? 'ವಾಲ್ಟ್ ಅಳಿಸಿ' : 'Delete Vault'}
+        </button>
+      </div>
+
+      {/* Collapsible Advanced Configuration: Vault Profile, Kannada Terms, Share Links & Switch Trees */}
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((o) => !o)}
+          className="mx-auto flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium text-[#717975] hover:bg-white hover:text-[#193D32] transition-colors cursor-pointer dark:text-[#A5B9A5] dark:hover:bg-[#171E1A]"
+        >
+          {advancedOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          {isKn
+            ? 'ಕನ್ನಡ ಪದಗಳು, ವಾಲ್ಟ್ ವಿವರಗಳು, ಹಂಚಿಕೆ ಲಿಂಕ್‌ಗಳು ಮತ್ತು ಹೊಸ ವೃಕ್ಷ'
+            : 'Regional Kannada Terms, Vault Details, Share Links & Multi-Tree'}
+        </button>
+
+        {advancedOpen && (
+          <div className="mt-4 space-y-5">
+            <form
+              onSubmit={saveSettings}
+              className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-5 dark:border-[#2A352E] dark:bg-[#171E1A]"
+            >
+              <h3 className="font-editorial text-xl font-semibold text-[#252923] dark:text-white">
+                Vault Details &amp; Regional Kannada Terms
+              </h3>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Input label="Family Tree Name" value={name} onChange={(e) => setName(e.target.value)} required />
+                <Input label="Family Surname" value={surname} onChange={(e) => setSurname(e.target.value)} />
+                <Input label="Origin Village / City" value={originVillage} onChange={(e) => setOriginVillage(e.target.value)} />
+              </div>
+              <Textarea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+              <label className="flex items-center gap-2.5 rounded-2xl bg-[#F5F4EF] px-4 py-3 text-xs cursor-pointer dark:bg-[#1E2722]">
+                <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} className="accent-[#193D32]" />
+                <span>Allow public discovery (off by default for invite-only privacy)</span>
+              </label>
+
+              <div className="border-t border-[#C1C8C3]/50 pt-4 space-y-3 dark:border-[#2A352E]">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#193D32] dark:text-[#A5B9A5]">
+                  <Languages className="h-4 w-4" /> Customizable Kannada Relationship Terms
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Father's Elder Brother (Default: ತಂದೆಯ ಅಣ್ಣ)"
+                    value={kinshipTerms.paternalUncleElder || ''}
+                    onChange={(e) => setKinshipTerms({ ...kinshipTerms, paternalUncleElder: e.target.value })}
+                    placeholder="ದೊಡ್ಡಪ್ಪ / ತಂದೆಯ ಅಣ್ಣ"
+                  />
+                  <Input
+                    label="Father's Younger Brother (Default: ತಂದೆಯ ತಮ್ಮ)"
+                    value={kinshipTerms.paternalUncleYounger || ''}
+                    onChange={(e) => setKinshipTerms({ ...kinshipTerms, paternalUncleYounger: e.target.value })}
+                    placeholder="ಚಿಕ್ಕಪ್ಪ / ತಂದೆಯ ತಮ್ಮ"
+                  />
+                  <Input
+                    label="Maternal Uncle (Default: ತಾಯಿಯ ಸಹೋದರ / ಮಾವ)"
+                    value={kinshipTerms.maternalUncle || ''}
+                    onChange={(e) => setKinshipTerms({ ...kinshipTerms, maternalUncle: e.target.value })}
+                    placeholder="ಮಾವ"
+                  />
+                  <Input
+                    label="Paternal Aunt (Default: ತಂದೆಯ ಸಹೋದರಿ / ಅತ್ತೆ)"
+                    value={kinshipTerms.paternalAunt || ''}
+                    onChange={(e) => setKinshipTerms({ ...kinshipTerms, paternalAunt: e.target.value })}
+                    placeholder="ಅತ್ತೆ"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit">Save Vault &amp; Kannada Terms</Button>
+              </div>
+            </form>
+
+            {isAdmin && (
+              <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-4 dark:border-[#2A352E] dark:bg-[#171E1A]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                      <Share2 className="h-4.5 w-4.5 text-[#193D32] dark:text-[#A5B9A5]" /> Read-Only Shared Tree Links
+                    </h3>
+                    <p className="text-xs text-[#414845] dark:text-[#A5B9A5]">
+                      Share links automatically redact phone numbers and email addresses for safety.
+                    </p>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={createShareLink}>
+                    <Plus className="h-3.5 w-3.5" /> Create Share Link
+                  </Button>
+                </div>
+                {shares.length === 0 ? (
+                  <p className="text-xs text-[#717975]">No active share links.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {shares.map((s) => {
+                      const url = `${window.location.origin}/share/${s.token}`;
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#C1C8C3]/60 bg-[#F5F4EF] p-3 text-xs dark:border-[#2E3A33] dark:bg-[#1E2722]"
+                        >
+                          <div className="font-mono-heritage truncate text-[#193D32] dark:text-[#E2F6E1]">{url}</div>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(url);
+                                notify('Share link copied!');
+                              }}
+                            >
+                              <Copy className="h-3.5 w-3.5" /> Copy
+                            </Button>
+                            <Button variant="danger" size="sm" onClick={() => revokeShare(s.id)}>
+                              Revoke
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-4 dark:border-[#2A352E] dark:bg-[#171E1A]">
+              <h3 className="font-editorial text-xl font-semibold">Create Another Family Tree</h3>
+              <form onSubmit={createNewFamily} className="grid gap-3 sm:grid-cols-3 items-end">
+                <Input
+                  label="New Tree Name *"
+                  required
+                  value={newFamilyName}
+                  onChange={(e) => setNewFamilyName(e.target.value)}
+                  placeholder="e.g. Maternal Heritage"
+                />
+                <Input label="Origin Place" value={newOrigin} onChange={(e) => setNewOrigin(e.target.value)} placeholder="Mysuru" />
+                <Button type="submit">Create Family Tree</Button>
+              </form>
+              <div className="border-t border-[#C1C8C3]/50 pt-4 flex flex-wrap items-center justify-between gap-3 dark:border-[#2A352E]">
+                <span className="text-xs text-[#414845] dark:text-[#A5B9A5]">
+                  Want a pre-populated 4-generation tree for exploring?
+                </span>
+                <Button variant="gold" size="sm" onClick={loadSampleTree}>
+                  <Sparkles className="h-3.5 w-3.5" /> Load Sample Demo Tree
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Invite Relative Modal */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title={isKn ? 'ಕುಟುಂಬದವರನ್ನು ಆಹ್ವಾನಿಸಿ' : 'Invite Relative to Family Vault'}
+      >
+        <form onSubmit={sendInvite} className="space-y-4">
+          <Input
+            label="Relative's Email *"
+            type="email"
+            required
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            placeholder="relative@vamsha.in"
+          />
+          <Select label="Permission Role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as FamilyRole)}>
+            <option value="admin">Admin</option>
+            <option value="editor">Editor</option>
+            <option value="viewer">Viewer (Read-Only)</option>
+          </Select>
+          <Select label="Link to Tree Profile (optional)" value={inviteMemberId} onChange={(e) => setInviteMemberId(e.target.value)}>
+            <option value="">— Select Existing Member —</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.fullName}
+              </option>
+            ))}
+          </Select>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={sendingInvite}>
+              Generate Invite Link
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Vault Confirmation Modal */}
+      <Modal
+        open={deleteModalOpen}
+        onClose={() => setDeleteModalOpen(false)}
+        title={isKn ? 'ಕುಟುಂಬದ ವಾಲ್ಟ್ ಅಳಿಸುವುದನ್ನು ದೃಢೀಕರಿಸಿ' : 'Confirm Archive & Delete Family Vault'}
+      >
+        <p className="text-sm text-[#414845] dark:text-[#C1C8C3]">
+          Are you sure you want to permanently remove <strong>{activeFamily?.name}</strong>? All members, relationships,
+          events, and photographs in this vault will be deleted.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={() => setDeleteModalOpen(false)}>
+            Cancel
+          </Button>
+          <Button type="button" variant="danger" loading={deletingVault} onClick={handleDeleteVault}>
+            Delete Vault Permanently
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+};
+
+export const UserManagementPage: React.FC = () => {
+  const { lang } = useApp();
+  const isKn = lang === 'kn';
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E2F6E1] px-3 py-0.5 text-xs font-medium text-[#12362C]">
+          <Users className="h-3.5 w-3.5" /> Collaborators
+        </span>
+        <h1 className="font-editorial mt-2 text-3xl font-semibold text-[#252923] sm:text-4xl dark:text-white">
+          {isKn ? 'ಬಳಕೆದಾರರ ನಿರ್ವಹಣೆ ಮತ್ತು ಅನುಮತಿಗಳು' : 'Member Permissions & Invitations'}
+        </h1>
+      </div>
+      <PermissionsPanel />
+    </div>
+  );
+};
+
+export const AdminDashboardPage: React.FC = () => {
+  const { activeFamily, lang, notify } = useApp();
+  const t = getT(lang);
+  const [logs, setLogs] = useState<ActivityLog[]>([]);
+  const [duplicates, setDuplicates] = useState<Array<{ name: string; members: FamilyMember[] }>>([]);
+  const [pendingMembers, setPendingMembers] = useState<FamilyMember[]>([]);
+  const [missingIssues, setMissingIssues] = useState<MissingInfoIssue[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = async () => {
+    if (!activeFamily) return;
+    setLoading(true);
+    try {
+      const [aRes, mRes] = await Promise.all([
+        apiRequest<{ logs: ActivityLog[]; duplicateCandidates: Array<{ name: string; members: FamilyMember[] }>; pendingMembers: FamilyMember[] }>(
+          `/api/families/${activeFamily.id}/admin`
+        ),
+        apiRequest<{ issues: MissingInfoIssue[] }>(`/api/families/${activeFamily.id}/members/missing-info`),
+      ]);
+      setLogs(aRes.logs);
+      setDuplicates(aRes.duplicateCandidates);
+      setPendingMembers(aRes.pendingMembers);
+      setMissingIssues(mRes.issues);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFamily?.id]);
+
+  const moderate = async (entityType: 'member' | 'relationship', entityId: string, status: 'approved' | 'rejected') => {
+    if (!activeFamily) return;
+    await apiRequest(`/api/families/${activeFamily.id}/admin/moderate`, {
+      method: 'PATCH',
+      body: JSON.stringify({ entityType, entityId, status }),
+    });
+    notify(`Contribution ${status}`);
+    load();
+  };
+
+  const deleteDuplicate = async (memberId: string) => {
+    if (!activeFamily) return;
+    await apiRequest(`/api/families/${activeFamily.id}/members/${memberId}`, { method: 'DELETE' });
+    notify('Duplicate record removed');
+    load();
+  };
+
+  if (loading) return <Skeleton className="w-full h-96 rounded-2xl" />;
+
+  return (
+    <div className="w-full space-y-6">
+      <div>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFEFD7] px-3 py-0.5 text-xs font-medium text-[#412D00]">
+          <ShieldCheck className="h-3.5 w-3.5 text-[#9A7A3E]" /> Governance &amp; Audit
+        </span>
+        <h1 className="font-editorial mt-2 text-3xl font-semibold text-[#252923] sm:text-4xl dark:text-white">
+          {t.nav.admin}
+        </h1>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="p-6 space-y-3">
+          <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
+            <AlertTriangle className="h-4.5 w-4.5 text-[#9A7A3E]" /> Duplicate Record Monitor
+          </h2>
+          {duplicates.length === 0 ? (
+            <p className="text-xs text-[#717975]">No duplicate member names detected.</p>
+          ) : (
+            duplicates.map((dup) => (
+              <div
+                key={dup.name}
+                className="rounded-2xl border border-[#C4A46A]/60 bg-[#FFEFD7]/50 p-3.5 text-xs space-y-2 dark:bg-[#2A2215]"
+              >
+                <div className="font-bold">Potential duplicates for “{dup.name}”</div>
+                {dup.members.map((m) => (
+                  <div key={m.id} className="flex items-center justify-between">
+                    <Link to={`/members/${m.id}`} className="hover:underline">
+                      {m.fullName} ({m.dateOfBirth || 'No DOB'})
+                    </Link>
+                    <button onClick={() => deleteDuplicate(m.id)} className="text-rose-600 hover:underline cursor-pointer">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </Card>
+
+        <Card className="p-6 space-y-3">
+          <h2 className="font-editorial text-xl font-semibold">Contribution Review Queue</h2>
+          {pendingMembers.length === 0 ? (
+            <p className="text-xs text-[#717975]">All member contributions are reviewed and approved.</p>
+          ) : (
+            pendingMembers.map((m) => (
+              <div key={m.id} className="flex items-center justify-between rounded-xl border border-[#C1C8C3]/60 p-3 text-xs">
+                <span className="font-bold">{m.fullName}</span>
+                <div className="flex gap-1.5">
+                  <Button size="sm" onClick={() => moderate('member', m.id, 'approved')}><Check className="h-3 w-3" /></Button>
+                  <Button size="sm" variant="danger" onClick={() => moderate('member', m.id, 'rejected')}><X className="h-3 w-3" /></Button>
+                </div>
+              </div>
+            ))
+          )}
+        </Card>
+
+        <Card className="p-6 space-y-3">
+          <h2 className="font-editorial text-xl font-semibold">Missing Information Audit ({missingIssues.length})</h2>
+          <div className="max-h-64 space-y-2 overflow-y-auto">
+            {missingIssues.map((issue, idx) => (
+              <Link
+                key={idx}
+                to={`/members/${issue.memberId}/edit`}
+                className="flex items-center justify-between rounded-xl bg-[#F5F4EF] p-2.5 text-xs hover:bg-[#E2F6E1]/60 dark:bg-[#1E2722]"
+              >
+                <span>{lang === 'kn' ? issue.messageKn : issue.messageEn}</span>
+                <Badge color={issue.severity === 'high' ? 'rose' : issue.severity === 'medium' ? 'gold' : 'slate'}>
+                  {issue.severity}
+                </Badge>
+              </Link>
+            ))}
+          </div>
+        </Card>
+
+        <Card className="p-6 space-y-3">
+          <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
+            <Activity className="h-4.5 w-4.5 text-[#193D32] dark:text-[#A5B9A5]" /> Audit Activity Logs
+          </h2>
+          <div className="max-h-64 space-y-2 overflow-y-auto">
+            {logs.map((l) => (
+              <div key={l.id} className="flex items-center justify-between rounded-xl bg-[#F5F4EF] px-3 py-2 text-xs dark:bg-[#1E2722]">
+                <div>
+                  <span className="font-bold">{l.userName}</span> — {l.action.replace(/_/g, ' ')} ({l.entityType})
+                </div>
+                <span className="font-mono-heritage text-[11px] text-[#717975]">{l.createdAt.slice(0, 16)}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+};

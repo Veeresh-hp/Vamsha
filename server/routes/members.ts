@@ -1,0 +1,495 @@
+import { Router } from 'express';
+import { v4 as uuid } from 'uuid';
+import { z } from 'zod';
+import { getDb } from '../db/database.js';
+import { requireAuth, requireFamilyRole, type AuthedRequest } from '../middleware/auth.js';
+import { logActivity } from '../utils/audit.js';
+import { mapFamily, mapMember, mapRelationship } from '../utils/mappers.js';
+import { insertRelationshipSafe } from '../utils/relationshipHelpers.js';
+import {
+  calculateRelationship,
+  computeGenerations,
+  detectMissingInformation,
+} from '../../shared/relationshipEngine.js';
+
+const router = Router();
+router.use(requireAuth);
+
+const memberPayloadSchema = z.object({
+  fullName: z.string().min(1, 'Full name is required'),
+  nickname: z.string().nullable().optional(),
+  gender: z.enum(['male', 'female', 'other', 'unknown']).default('unknown'),
+  photoUrl: z.string().nullable().optional(),
+  dateOfBirth: z.string().nullable().optional(),
+  birthOrder: z.number().int().nullable().optional(),
+  dateOfDeath: z.string().nullable().optional(),
+  isLiving: z.boolean().default(true),
+  bloodGroup: z.string().nullable().optional(),
+  phone: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
+  currentLocation: z.string().nullable().optional(),
+  nativePlace: z.string().nullable().optional(),
+  occupation: z.string().nullable().optional(),
+  biography: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  branchId: z.string().nullable().optional(),
+  generation: z.number().int().nullable().optional(),
+  isAdopted: z.boolean().default(false),
+  fatherId: z.string().nullable().optional(),
+  fatherSubtype: z.enum(['biological', 'adoptive', 'step', 'guardian']).optional(),
+  motherId: z.string().nullable().optional(),
+  motherSubtype: z.enum(['biological', 'adoptive', 'step', 'guardian']).optional(),
+  spouseId: z.string().nullable().optional(),
+  spouseSubtype: z.enum(['married', 'divorced', 'widowed', 'separated', 'partner']).optional(),
+  marriageDate: z.string().nullable().optional(),
+  siblingIds: z.array(z.string()).optional(),
+  childIds: z.array(z.string()).optional(),
+});
+
+router.get('/:familyId/members', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const familyId = req.params.familyId;
+    const search = String(req.query.q || '').trim().toLowerCase();
+    const branchId = String(req.query.branchId || '').trim();
+
+    const [memberRows, relRows] = await Promise.all([
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM family_members WHERE family_id = ? AND status != 'rejected' ORDER BY full_name ASC",
+        familyId
+      ),
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM relationships WHERE family_id = ? AND status != 'rejected'",
+        familyId
+      ),
+    ]);
+
+    const allMembers = memberRows.map(mapMember);
+    const relationships = relRows.map(mapRelationship);
+    const gens = computeGenerations(allMembers, relationships);
+
+    let members = allMembers.map((m) => ({
+      ...m,
+      computedGeneration: gens.get(m.id) ?? m.generation ?? 1,
+    }));
+
+    if (branchId) {
+      members = members.filter((m) => m.branchId === branchId);
+    }
+    if (search) {
+      members = members.filter(
+        (m) =>
+          m.fullName.toLowerCase().includes(search) ||
+          (m.nickname && m.nickname.toLowerCase().includes(search)) ||
+          (m.currentLocation && m.currentLocation.toLowerCase().includes(search)) ||
+          (m.nativePlace && m.nativePlace.toLowerCase().includes(search))
+      );
+    }
+
+    res.json({ members, relationships });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:familyId/members/missing-info', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const [memberRows, relRows] = await Promise.all([
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM family_members WHERE family_id = ? AND status != 'rejected'",
+        req.params.familyId
+      ),
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM relationships WHERE family_id = ? AND status != 'rejected'",
+        req.params.familyId
+      ),
+    ]);
+
+    const issues = detectMissingInformation(memberRows.map(mapMember), relRows.map(mapRelationship));
+    res.json({ issues });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:familyId/members/:memberId', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const { familyId, memberId } = req.params;
+
+    const [memberRows, relRows, familyRow] = await Promise.all([
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM family_members WHERE family_id = ? AND status != 'rejected'",
+        familyId
+      ),
+      db.all<Record<string, unknown>>(
+        "SELECT * FROM relationships WHERE family_id = ? AND status != 'rejected'",
+        familyId
+      ),
+      db.get<Record<string, unknown>>('SELECT * FROM families WHERE id = ?', familyId),
+    ]);
+
+    const members = memberRows.map(mapMember);
+    const relationships = relRows.map(mapRelationship);
+    const target = members.find((m) => m.id === memberId);
+
+    if (!target || !familyRow) {
+      res.status(404).json({ error: 'Family member not found' });
+      return;
+    }
+
+    const family = mapFamily(familyRow);
+    const gens = computeGenerations(members, relationships);
+    const byId = new Map(members.map((m) => [m.id, m]));
+
+    const parents: Array<{ member: typeof target; relationshipId: string; subtype: string }> = [];
+    const children: Array<{ member: typeof target; relationshipId: string; subtype: string }> = [];
+    const spouses: Array<{ member: typeof target; relationshipId: string; subtype: string; startDate?: string | null }> = [];
+    const siblingMap = new Map<string, { member: typeof target; relationshipId?: string; subtype: string }>();
+
+    for (const r of relationships) {
+      if (r.type === 'parent_child') {
+        if (r.memberBId === memberId && byId.has(r.memberAId)) {
+          parents.push({ member: byId.get(r.memberAId)!, relationshipId: r.id, subtype: r.subtype });
+        } else if (r.memberAId === memberId && byId.has(r.memberBId)) {
+          children.push({ member: byId.get(r.memberBId)!, relationshipId: r.id, subtype: r.subtype });
+        }
+      } else if (r.type === 'spouse') {
+        if (r.memberAId === memberId && byId.has(r.memberBId)) {
+          spouses.push({ member: byId.get(r.memberBId)!, relationshipId: r.id, subtype: r.subtype, startDate: r.startDate });
+        } else if (r.memberBId === memberId && byId.has(r.memberAId)) {
+          spouses.push({ member: byId.get(r.memberAId)!, relationshipId: r.id, subtype: r.subtype, startDate: r.startDate });
+        }
+      } else if (r.type === 'sibling') {
+        const otherId = r.memberAId === memberId ? r.memberBId : r.memberBId === memberId ? r.memberAId : null;
+        if (otherId && byId.has(otherId)) {
+          siblingMap.set(otherId, { member: byId.get(otherId)!, relationshipId: r.id, subtype: r.subtype });
+        }
+      }
+    }
+
+    for (const p of parents) {
+      for (const r of relationships) {
+        if (r.type === 'parent_child' && r.memberAId === p.member.id && r.memberBId !== memberId && byId.has(r.memberBId)) {
+          if (!siblingMap.has(r.memberBId)) {
+            siblingMap.set(r.memberBId, { member: byId.get(r.memberBId)!, subtype: 'full' });
+          }
+        }
+      }
+    }
+
+    let relationshipToViewer = null;
+    if (req.linkedMemberId && byId.has(req.linkedMemberId)) {
+      relationshipToViewer = calculateRelationship(
+        req.linkedMemberId,
+        memberId,
+        members,
+        relationships,
+        family.customKinshipTerms
+      );
+    }
+
+    res.json({
+      member: { ...target, computedGeneration: gens.get(target.id) ?? target.generation ?? 1 },
+      parents,
+      children,
+      spouses,
+      siblings: Array.from(siblingMap.values()),
+      relationshipToViewer,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:familyId/members', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const parsed = memberPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member data' });
+      return;
+    }
+
+    const db = await getDb();
+    const familyId = req.params.familyId;
+    const data = parsed.data;
+    const memberId = uuid();
+    const isLiving = data.dateOfDeath ? false : data.isLiving;
+    const status = 'approved';
+
+    await db.run(
+      `INSERT INTO family_members (
+        id, family_id, branch_id, full_name, nickname, gender, photo_url, date_of_birth, birth_order,
+        date_of_death, is_living, blood_group, phone, email, current_location, native_place,
+        occupation, biography, notes, generation, is_adopted, status, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      memberId,
+      familyId,
+      data.branchId || null,
+      data.fullName.trim(),
+      data.nickname?.trim() || null,
+      data.gender,
+      data.photoUrl || null,
+      data.dateOfBirth || null,
+      data.birthOrder ?? null,
+      data.dateOfDeath || null,
+      isLiving ? 1 : 0,
+      data.bloodGroup || null,
+      data.phone || null,
+      data.email || null,
+      data.currentLocation || null,
+      data.nativePlace || null,
+      data.occupation || null,
+      data.biography || null,
+      data.notes || null,
+      data.generation ?? null,
+      data.isAdopted ? 1 : 0,
+      status,
+      req.user!.id
+    );
+
+    const userPerm = await db.get<{ id: string; linked_member_id: string | null }>(
+      'SELECT id, linked_member_id FROM user_permissions WHERE family_id = ? AND user_id = ?',
+      familyId,
+      req.user!.id
+    );
+    if (userPerm && !userPerm.linked_member_id) {
+      await db.run('UPDATE user_permissions SET linked_member_id = ? WHERE id = ?', memberId, userPerm.id);
+      await db.run('UPDATE family_members SET linked_user_id = ? WHERE id = ?', req.user!.id, memberId);
+      await db.run(
+        "UPDATE users SET full_name = ? WHERE id = ? AND email = 'family@vamsha.local' AND full_name = 'My Family'",
+        data.fullName.trim(),
+        req.user!.id
+      );
+    }
+
+    const createdLinks: string[] = [];
+    if (data.fatherId) {
+      const r = await insertRelationshipSafe({
+        familyId,
+        memberAId: data.fatherId,
+        memberBId: memberId,
+        type: 'parent_child',
+        subtype: data.fatherSubtype || (data.isAdopted ? 'adoptive' : 'biological'),
+        createdBy: req.user!.id,
+      });
+      if (r.ok) createdLinks.push('father');
+    }
+    if (data.motherId) {
+      const r = await insertRelationshipSafe({
+        familyId,
+        memberAId: data.motherId,
+        memberBId: memberId,
+        type: 'parent_child',
+        subtype: data.motherSubtype || (data.isAdopted ? 'adoptive' : 'biological'),
+        createdBy: req.user!.id,
+      });
+      if (r.ok) createdLinks.push('mother');
+    }
+    if (data.spouseId) {
+      const r = await insertRelationshipSafe({
+        familyId,
+        memberAId: memberId,
+        memberBId: data.spouseId,
+        type: 'spouse',
+        subtype: data.spouseSubtype || 'married',
+        startDate: data.marriageDate || null,
+        createdBy: req.user!.id,
+      });
+      if (r.ok) createdLinks.push('spouse');
+    }
+    for (const sibId of data.siblingIds || []) {
+      await insertRelationshipSafe({
+        familyId,
+        memberAId: memberId,
+        memberBId: sibId,
+        type: 'sibling',
+        subtype: 'full',
+        createdBy: req.user!.id,
+      });
+    }
+    for (const childId of data.childIds || []) {
+      await insertRelationshipSafe({
+        familyId,
+        memberAId: memberId,
+        memberBId: childId,
+        type: 'parent_child',
+        subtype: 'biological',
+        createdBy: req.user!.id,
+      });
+    }
+
+    await logActivity({
+      familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'added_member',
+      entityType: 'member',
+      entityId: memberId,
+      details: { fullName: data.fullName, links: createdLinks },
+    });
+
+    const row = (await db.get<Record<string, unknown>>('SELECT * FROM family_members WHERE id = ?', memberId))!;
+    res.status(201).json({ member: mapMember(row) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:familyId/members/:memberId', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const parsed = memberPayloadSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member update' });
+      return;
+    }
+
+    const db = await getDb();
+    const { familyId, memberId } = req.params;
+    const row = await db.get<Record<string, unknown>>(
+      'SELECT * FROM family_members WHERE id = ? AND family_id = ?',
+      memberId,
+      familyId
+    );
+
+    if (!row) {
+      res.status(404).json({ error: 'Family member not found' });
+      return;
+    }
+
+    const cur = mapMember(row);
+    const d = parsed.data;
+    const nextDeath = d.dateOfDeath !== undefined ? d.dateOfDeath : cur.dateOfDeath;
+    const nextLiving = nextDeath ? false : d.isLiving !== undefined ? d.isLiving : cur.isLiving;
+
+    await db.run(
+      `UPDATE family_members SET
+        branch_id = ?, full_name = ?, nickname = ?, gender = ?, photo_url = ?,
+        date_of_birth = ?, birth_order = ?, date_of_death = ?, is_living = ?,
+        blood_group = ?, phone = ?, email = ?, current_location = ?, native_place = ?,
+        occupation = ?, biography = ?, notes = ?, generation = ?, is_adopted = ?,
+        updated_at = ?
+       WHERE id = ? AND family_id = ?`,
+      d.branchId !== undefined ? d.branchId : cur.branchId ?? null,
+      d.fullName ? d.fullName.trim() : cur.fullName,
+      d.nickname !== undefined ? d.nickname : cur.nickname ?? null,
+      d.gender ?? cur.gender,
+      d.photoUrl !== undefined ? d.photoUrl : cur.photoUrl ?? null,
+      d.dateOfBirth !== undefined ? d.dateOfBirth : cur.dateOfBirth ?? null,
+      d.birthOrder !== undefined ? d.birthOrder : cur.birthOrder ?? null,
+      nextDeath ?? null,
+      nextLiving ? 1 : 0,
+      d.bloodGroup !== undefined ? d.bloodGroup : cur.bloodGroup ?? null,
+      d.phone !== undefined ? d.phone : cur.phone ?? null,
+      d.email !== undefined ? d.email : cur.email ?? null,
+      d.currentLocation !== undefined ? d.currentLocation : cur.currentLocation ?? null,
+      d.nativePlace !== undefined ? d.nativePlace : cur.nativePlace ?? null,
+      d.occupation !== undefined ? d.occupation : cur.occupation ?? null,
+      d.biography !== undefined ? d.biography : cur.biography ?? null,
+      d.notes !== undefined ? d.notes : cur.notes ?? null,
+      d.generation !== undefined ? d.generation : cur.generation ?? null,
+      d.isAdopted !== undefined ? (d.isAdopted ? 1 : 0) : cur.isAdopted ? 1 : 0,
+      new Date().toISOString(),
+      memberId,
+      familyId
+    );
+
+    if (d.fatherId) {
+      await insertRelationshipSafe({
+        familyId,
+        memberAId: d.fatherId,
+        memberBId: memberId,
+        type: 'parent_child',
+        subtype: d.fatherSubtype || 'biological',
+        createdBy: req.user!.id,
+      });
+    }
+    if (d.motherId) {
+      await insertRelationshipSafe({
+        familyId,
+        memberAId: d.motherId,
+        memberBId: memberId,
+        type: 'parent_child',
+        subtype: d.motherSubtype || 'biological',
+        createdBy: req.user!.id,
+      });
+    }
+    if (d.spouseId) {
+      await insertRelationshipSafe({
+        familyId,
+        memberAId: memberId,
+        memberBId: d.spouseId,
+        type: 'spouse',
+        subtype: d.spouseSubtype || 'married',
+        startDate: d.marriageDate || null,
+        createdBy: req.user!.id,
+      });
+    }
+
+    await logActivity({
+      familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'updated_member',
+      entityType: 'member',
+      entityId: memberId,
+      details: { fullName: d.fullName || cur.fullName },
+    });
+
+    const updated = (await db.get<Record<string, unknown>>('SELECT * FROM family_members WHERE id = ?', memberId))!;
+    res.json({ member: mapMember(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:familyId/members/:memberId/impact', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const { familyId, memberId } = req.params;
+    const relCount = await db.get<{ cnt: number | string }>(
+      'SELECT count(*) as cnt FROM relationships WHERE family_id = ? AND (member_a_id = ? OR member_b_id = ?)',
+      familyId,
+      memberId,
+      memberId
+    );
+    res.json({ relationshipCount: Number(relCount?.cnt ?? 0) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:familyId/members/:memberId', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const { familyId, memberId } = req.params;
+    const row = await db.get<{ full_name: string }>(
+      'SELECT full_name FROM family_members WHERE id = ? AND family_id = ?',
+      memberId,
+      familyId
+    );
+    if (!row) {
+      res.status(404).json({ error: 'Member not found' });
+      return;
+    }
+
+    await db.run('DELETE FROM family_members WHERE id = ? AND family_id = ?', memberId, familyId);
+
+    await logActivity({
+      familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'deleted_member',
+      entityType: 'member',
+      entityId: memberId,
+      details: { fullName: row.full_name },
+    });
+
+    res.json({ message: 'Member deleted' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

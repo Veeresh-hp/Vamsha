@@ -6,7 +6,7 @@ Vamsha is a full-stack, bilingual (**English & Kannada / ಕನ್ನಡ**) fami
 
 ## Core Architecture
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router, Lucide Icons, React Flow (`@xyflow/react`), `html-to-image`, `jspdf`
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router, Lucide Icons, R<!--  -->eact Flow (`@xyflow/react`), `html-to-image`, `jspdf`
 - **Backend**: Node.js + Express + TypeScript REST API (`server/`)
 - **Database**:
   - **Local / Self-Hosted**: Relational SQLite (`node:sqlite` in Node 22+) with full foreign-key enforcement, unique constraints, and automatic migrations (`server/db/migrations/001_init.sql`)

@@ -416,7 +416,7 @@ router.patch('/:familyId/members/:memberId', requireFamilyRole('editor'), async 
       });
     }
     if (d.spouseId) {
-      await insertRelationshipSafe({
+      const spouseRes = await insertRelationshipSafe({
         familyId,
         memberAId: memberId,
         memberBId: d.spouseId,
@@ -425,6 +425,13 @@ router.patch('/:familyId/members/:memberId', requireFamilyRole('editor'), async 
         startDate: d.marriageDate || null,
         createdBy: req.user!.id,
       });
+      if (spouseRes.duplicate && spouseRes.id && d.marriageDate !== undefined) {
+        await db.run(
+          'UPDATE relationships SET start_date = ? WHERE id = ?',
+          d.marriageDate || null,
+          spouseRes.id
+        );
+      }
     }
 
     await logActivity({

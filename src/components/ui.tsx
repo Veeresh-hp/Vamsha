@@ -1,6 +1,7 @@
 import React from 'react';
 import { Loader2, X } from 'lucide-react';
 import { clsx } from 'clsx';
+import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
 
 export function cn(...inputs: Array<string | false | null | undefined>) {
   return clsx(inputs);
@@ -152,26 +153,16 @@ export const Avatar: React.FC<{
     lg: 'h-14 w-14 text-lg',
     xl: 'h-20 w-20 text-2xl',
   };
-  const initials = name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join('');
 
-  if (src) {
-    return <img src={src} alt={name} className={cn('rounded-full object-cover ring-2 ring-white dark:ring-slate-800', sizes[size])} />;
-  }
-  const bg =
-    gender === 'male'
-      ? 'bg-[#E2F6E1] text-[#12362C] dark:bg-[#193D32] dark:text-[#E2F6E1]'
-      : gender === 'female'
-        ? 'bg-[#FFEFD7] text-[#412D00] dark:bg-[#412D00] dark:text-[#FFEFD7]'
-        : 'bg-[#EFEEE9] text-[#414845] dark:bg-[#2A352E] dark:text-[#C1C8C3]';
   return (
-    <div className={cn('flex shrink-0 items-center justify-center rounded-full font-semibold ring-2 ring-white dark:ring-slate-800', sizes[size], bg)}>
-      {initials || '?'}
-    </div>
+    <img
+      src={src || getDefaultAvatarUrl(gender)}
+      alt={name}
+      className={cn(
+        'shrink-0 rounded-full object-cover ring-2 ring-white bg-[#EFEEE9] dark:ring-slate-800',
+        sizes[size]
+      )}
+    />
   );
 };
 

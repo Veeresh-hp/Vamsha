@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { FamilyMember, Language, Relationship } from '../../shared/types';
 import type { RelativeKind } from './FamilyTreeCanvas';
+import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
 
 interface RadialFanChartProps {
   members: FamilyMember[];
@@ -100,15 +101,6 @@ function formatLifeSpan(m?: FamilyMember): string {
 function truncateLabel(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, Math.max(4, maxChars - 1))}…`;
-}
-
-function getInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || '')
-    .join('');
 }
 
 export const RadialFanChart: React.FC<RadialFanChartProps> = ({
@@ -530,29 +522,15 @@ export const RadialFanChart: React.FC<RadialFanChartProps> = ({
                         {/* Circular Portrait at left inside tangential wedge */}
                         <g transform={`translate(${-Math.min(72, arcPx / 2 - 24)}, 0)`}>
                           <circle cx={0} cy={0} r={15.5} fill="#DCE3EE" stroke="#FFFFFF" strokeWidth={1.6} />
-                          {w.member.photoUrl ? (
-                            <image
-                              href={w.member.photoUrl}
-                              x={-14}
-                              y={-14}
-                              width={28}
-                              height={28}
-                              preserveAspectRatio="xMidYMid slice"
-                              clipPath={`url(#clip-wedge-${uid}-${w.key})`}
-                            />
-                          ) : (
-                            <text
-                              x={0}
-                              y={1}
-                              textAnchor="middle"
-                              dominantBaseline="central"
-                              fill="#193D32"
-                              fontSize="10"
-                              fontWeight="700"
-                            >
-                              {getInitials(w.member.fullName)}
-                            </text>
-                          )}
+                          <image
+                            href={w.member.photoUrl || getDefaultAvatarUrl(w.member.gender)}
+                            x={-14}
+                            y={-14}
+                            width={28}
+                            height={28}
+                            preserveAspectRatio="xMidYMid slice"
+                            clipPath={`url(#clip-wedge-${uid}-${w.key})`}
+                          />
                         </g>
 
                         {/* Name + Lifespan / Age */}
@@ -632,29 +610,15 @@ export const RadialFanChart: React.FC<RadialFanChartProps> = ({
 
             {/* Large Centered Portrait */}
             <circle cx={CX} cy={CY - 18} r={36} fill="#DCE3EE" stroke="#FFFFFF" strokeWidth={2} />
-            {rootMember.photoUrl ? (
-              <image
-                href={rootMember.photoUrl}
-                x={CX - 34}
-                y={CY - 52}
-                width={68}
-                height={68}
-                preserveAspectRatio="xMidYMid slice"
-                clipPath={`url(#clip-center-${uid})`}
-              />
-            ) : (
-              <text
-                x={CX}
-                y={CY - 16}
-                textAnchor="middle"
-                dominantBaseline="central"
-                fill="#193D32"
-                fontSize="20"
-                fontWeight="700"
-              >
-                {getInitials(rootMember.fullName)}
-              </text>
-            )}
+            <image
+              href={rootMember.photoUrl || getDefaultAvatarUrl(rootMember.gender)}
+              x={CX - 34}
+              y={CY - 52}
+              width={68}
+              height={68}
+              preserveAspectRatio="xMidYMid slice"
+              clipPath={`url(#clip-center-${uid})`}
+            />
 
             {/* Center Name & Years | Age */}
             <text

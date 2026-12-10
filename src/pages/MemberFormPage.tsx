@@ -1,11 +1,87 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, Save, Sparkles, Upload, UserPlus, Users } from 'lucide-react';
-import type { FamilyBranch, FamilyMember } from '../../shared/types';
+import { ArrowLeft, Check, MapPin, Save, Sparkles, Upload, UserPlus, Users } from 'lucide-react';
+import type { FamilyBranch, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
+import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
 import { Avatar, Button, Input, Select, Skeleton, Textarea } from '../components/ui';
+
+const BLOOD_GROUP_OPTIONS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+
+const KARNATAKA_LOCATIONS = [
+  'Davangere',
+  'Harihara',
+  'Bengaluru',
+  'Mysuru',
+  'Hubballi',
+  'Dharwad',
+  'Shivamogga',
+  'Chitradurga',
+  'Haveri',
+  'Ranebennur',
+  'Tumakuru',
+  'Mangaluru',
+  'Udupi',
+  'Belagavi',
+  'Hassan',
+  'Gundlupet',
+  'Ballari',
+  'Kalaburagi',
+];
+
+const LocationSuggestInput: React.FC<{
+  label: string;
+  value: string;
+  onChange: (val: string) => void;
+  suggestions: string[];
+  placeholder?: string;
+}> = ({ label, value, onChange, suggestions, placeholder }) => {
+  const [open, setOpen] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = value.trim().toLowerCase();
+    const list = q ? suggestions.filter((s) => s.toLowerCase().includes(q) && s.toLowerCase() !== q) : suggestions;
+    return list.slice(0, 8);
+  }, [value, suggestions]);
+
+  return (
+    <div className="relative">
+      <Input
+        label={label}
+        value={value}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        placeholder={placeholder}
+        autoComplete="off"
+      />
+      {open && filtered.length > 0 && (
+        <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-[#C1C8C3]/80 bg-white py-1 shadow-lg dark:border-[#2E3A33] dark:bg-[#1E2722]">
+          {filtered.map((loc) => (
+            <button
+              key={loc}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(loc);
+                setOpen(false);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[#252923] hover:bg-[#E2F6E1]/70 dark:text-[#F8F7F2] dark:hover:bg-[#193D32]/60 cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#193D32] dark:text-[#A5B9A5]" />
+              <span className="truncate">{loc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => {
   const { activeFamily, refreshFamilies, lang, notify } = useApp();
@@ -16,6 +92,7 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
   const [searchParams] = useSearchParams();
 
   const [existingMembers, setExistingMembers] = useState<FamilyMember[]>([]);
+  const [existingRelationships, setExistingRelationships] = useState<Relationship[]>([]);
   const [branches, setBranches] = useState<FamilyBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,14 +130,21 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
     if (!activeFamily) return;
     setLoading(true);
     Promise.all([
-      apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
+      apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(
+        `/api/families/${activeFamily.id}/members`
+      ),
       apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
       mode === 'edit' && memberId
-        ? apiRequest<{ member: FamilyMember }>(`/api/families/${activeFamily.id}/members/${memberId}`)
+        ? apiRequest<{
+            member: FamilyMember;
+            parents?: Array<{ member: FamilyMember; relationshipId: string; subtype: string }>;
+            spouses?: Array<{ member: FamilyMember; relationshipId: string; subtype: string; startDate?: string | null }>;
+          }>(`/api/families/${activeFamily.id}/members/${memberId}`)
         : Promise.resolve(null),
     ])
       .then(([mRes, bRes, detail]) => {
         setExistingMembers(mRes.members);
+        setExistingRelationships(mRes.relationships || []);
         setBranches(bRes.branches);
         if (detail?.member) {
           const m = detail.member;
@@ -68,8 +152,8 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
           setNickname(m.nickname || '');
           setGender(m.gender);
           setPhotoUrl(m.photoUrl || '');
-          setDateOfBirth(m.dateOfBirth || '');
-          setDateOfDeath(m.dateOfDeath || '');
+          setDateOfBirth(toDisplayDmy(m.dateOfBirth));
+          setDateOfDeath(toDisplayDmy(m.dateOfDeath));
           setIsLiving(m.isLiving);
           setIsAdopted(m.isAdopted);
           setBloodGroup(m.bloodGroup || '');
@@ -82,11 +166,62 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
           setNotes(m.notes || '');
           setBranchId(m.branchId || '');
           setGeneration(m.generation ? String(m.generation) : '');
+
+          const fatherRel = detail.parents?.find((p) => p.member.gender === 'male');
+          const motherRel = detail.parents?.find((p) => p.member.gender === 'female');
+          if (fatherRel) setFatherId(fatherRel.member.id);
+          if (motherRel) setMotherId(motherRel.member.id);
+
+          const primarySpouse = detail.spouses?.[0];
+          if (primarySpouse) {
+            setSpouseId(primarySpouse.member.id);
+            setMarriageDate(toDisplayDmy(primarySpouse.startDate));
+          }
         }
       })
       .catch((err) => notify(err.message, 'error'))
       .finally(() => setLoading(false));
   }, [activeFamily, mode, memberId, notify]);
+
+  const locationSuggestions = useMemo(() => {
+    const seen = new Set<string>(KARNATAKA_LOCATIONS);
+    for (const m of existingMembers) {
+      if (m.currentLocation?.trim()) seen.add(m.currentLocation.trim());
+      if (m.nativePlace?.trim()) seen.add(m.nativePlace.trim());
+    }
+    return Array.from(seen);
+  }, [existingMembers]);
+
+  const handleSpouseChange = (nextSpouseId: string) => {
+    setSpouseId(nextSpouseId);
+    if (!nextSpouseId) return;
+
+    if (memberId) {
+      const matchedSpouseRel = existingRelationships.find(
+        (r) =>
+          r.type === 'spouse' &&
+          ((r.memberAId === memberId && r.memberBId === nextSpouseId) ||
+            (r.memberBId === memberId && r.memberAId === nextSpouseId))
+      );
+      if (matchedSpouseRel?.startDate) {
+        setMarriageDate(toDisplayDmy(matchedSpouseRel.startDate));
+        return;
+      }
+    }
+
+    if (!marriageDate) {
+      const candidateRel = existingRelationships.find(
+        (r) =>
+          r.type === 'spouse' &&
+          r.startDate &&
+          (r.memberAId === nextSpouseId || r.memberBId === nextSpouseId) &&
+          (!memberId || r.memberAId === memberId || r.memberBId === memberId)
+      );
+      if (candidateRel?.startDate) {
+        setMarriageDate(toDisplayDmy(candidateRel.startDate));
+      }
+    }
+  };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -110,8 +245,8 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
         nickname: nickname || null,
         gender,
         photoUrl: photoUrl || null,
-        dateOfBirth: dateOfBirth || null,
-        dateOfDeath: dateOfDeath || null,
+        dateOfBirth: toStorageIso(dateOfBirth),
+        dateOfDeath: toStorageIso(dateOfDeath),
         isLiving: dateOfDeath ? false : isLiving,
         isAdopted,
         bloodGroup: bloodGroup || null,
@@ -127,7 +262,7 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
         fatherId: fatherId || null,
         motherId: motherId || null,
         spouseId: spouseId || null,
-        marriageDate: marriageDate || null,
+        marriageDate: toStorageIso(marriageDate),
         siblingIds,
         childIds,
       };
@@ -257,32 +392,47 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
               <Input
                 label={t.memberForm.dob}
                 value={dateOfBirth}
-                onChange={(e) => setDateOfBirth(e.target.value)}
-                placeholder="1969-10-03 or 1969"
+                onChange={(e) => setDateOfBirth(formatDmyInput(e.target.value))}
+                placeholder="DD/MM/YYYY (e.g. 20/06/1978)"
+                inputMode="numeric"
+                maxLength={10}
               />
               <Input
                 label={t.memberForm.dod}
                 value={dateOfDeath}
-                onChange={(e) => setDateOfDeath(e.target.value)}
-                placeholder="YYYY-MM-DD"
+                onChange={(e) => setDateOfDeath(formatDmyInput(e.target.value))}
+                placeholder="DD/MM/YYYY"
+                inputMode="numeric"
+                maxLength={10}
               />
-              <Input
+              <Select
                 label={t.memberForm.bloodGroup}
                 value={bloodGroup}
                 onChange={(e) => setBloodGroup(e.target.value)}
-                placeholder="e.g. O+"
-              />
-              <Input
+              >
+                <option value="">— Select Blood Group —</option>
+                {BLOOD_GROUP_OPTIONS.map((bg) => (
+                  <option key={bg} value={bg}>
+                    {bg}
+                  </option>
+                ))}
+                {bloodGroup && !BLOOD_GROUP_OPTIONS.includes(bloodGroup) && (
+                  <option value={bloodGroup}>{bloodGroup}</option>
+                )}
+              </Select>
+              <LocationSuggestInput
                 label={t.memberForm.currentLocation}
                 value={currentLocation}
-                onChange={(e) => setCurrentLocation(e.target.value)}
-                placeholder="e.g. Bengaluru"
+                onChange={setCurrentLocation}
+                suggestions={locationSuggestions}
+                placeholder="e.g. Davangere"
               />
-              <Input
+              <LocationSuggestInput
                 label={t.memberForm.nativePlace}
                 value={nativePlace}
-                onChange={(e) => setNativePlace(e.target.value)}
-                placeholder="e.g. Dharwad"
+                onChange={setNativePlace}
+                suggestions={locationSuggestions}
+                placeholder="e.g. Davangere"
               />
               <Input
                 label={t.memberForm.occupation}
@@ -357,7 +507,7 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
                   ))}
               </Select>
 
-              <Select label={t.memberForm.spouse} value={spouseId} onChange={(e) => setSpouseId(e.target.value)}>
+              <Select label={t.memberForm.spouse} value={spouseId} onChange={(e) => handleSpouseChange(e.target.value)}>
                 <option value="">— None / Connect Later —</option>
                 {selectableOthers.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -369,8 +519,10 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
               <Input
                 label={t.memberForm.marriageDate}
                 value={marriageDate}
-                onChange={(e) => setMarriageDate(e.target.value)}
-                placeholder="YYYY-MM-DD"
+                onChange={(e) => setMarriageDate(formatDmyInput(e.target.value))}
+                placeholder="DD/MM/YYYY"
+                inputMode="numeric"
+                maxLength={10}
               />
             </div>
 
@@ -479,7 +631,7 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
                     {fullName || 'Full Name'}
                   </div>
                   <div className="font-mono-heritage text-xs text-[#414845] dark:text-[#A5B9A5]">
-                    {[nickname ? `“${nickname}”` : null, dateOfBirth?.slice(0, 4) || 'Year'].filter(Boolean).join(' • ')}
+                    {[nickname ? `“${nickname}”` : null, extractYearFromDate(dateOfBirth) || 'Year'].filter(Boolean).join(' • ')}
                   </div>
                   {(currentLocation || nativePlace) && (
                     <div className="truncate text-xs text-[#414845] dark:text-[#C1C8C3] mt-0.5">

@@ -18,6 +18,7 @@ import type { FamilyBranch, FamilyMember, FamilyPhoto, RelationshipResult } from
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
+import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
 import { Avatar, Button, Modal, Select, Skeleton } from '../components/ui';
 
 interface MemberDetailResponse {
@@ -27,15 +28,6 @@ interface MemberDetailResponse {
   spouses: Array<{ member: FamilyMember; relationshipId: string; subtype: string; startDate?: string | null }>;
   siblings: Array<{ member: FamilyMember; relationshipId?: string; subtype: string }>;
   relationshipToViewer: RelationshipResult | null;
-}
-
-function getInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || '')
-    .join('');
 }
 
 export const MemberProfilePage: React.FC = () => {
@@ -320,13 +312,11 @@ export const MemberProfilePage: React.FC = () => {
           {/* Left: Large Circular Portrait with hover upload trigger */}
           <div className="group relative shrink-0">
             <div className="h-36 w-36 sm:h-44 sm:w-44 overflow-hidden rounded-full ring-2 ring-[#C4A46A]/65 bg-[#E2F6E1] flex items-center justify-center shadow-xs">
-              {member.photoUrl ? (
-                <img src={member.photoUrl} alt={member.fullName} className="h-full w-full object-cover" />
-              ) : (
-                <span className="font-editorial text-4xl font-semibold text-[#193D32]">
-                  {getInitials(member.fullName)}
-                </span>
-              )}
+              <img
+                src={member.photoUrl || getDefaultAvatarUrl(member.gender)}
+                alt={member.fullName}
+                className="h-full w-full object-cover"
+              />
             </div>
             <label
               title="Update Portrait Photograph"

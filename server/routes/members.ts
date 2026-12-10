@@ -258,10 +258,14 @@ router.post('/:familyId/members', requireFamilyRole('editor'), async (req: Authe
       await db.run('UPDATE user_permissions SET linked_member_id = ? WHERE id = ?', memberId, userPerm.id);
       await db.run('UPDATE family_members SET linked_user_id = ? WHERE id = ?', req.user!.id, memberId);
       await db.run(
-        "UPDATE users SET full_name = ? WHERE id = ? AND email = 'family@vamsha.local' AND full_name = 'My Family'",
+        "UPDATE users SET full_name = ?, avatar_url = COALESCE(?, avatar_url) WHERE id = ? AND email = 'family@vamsha.local' AND full_name = 'My Family'",
         data.fullName.trim(),
+        data.photoUrl || null,
         req.user!.id
       );
+      if (data.photoUrl) {
+        await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', data.photoUrl, req.user!.id);
+      }
     }
 
     const createdLinks: string[] = [];
@@ -431,6 +435,19 @@ router.patch('/:familyId/members/:memberId', requireFamilyRole('editor'), async 
           d.marriageDate || null,
           spouseRes.id
         );
+      }
+    }
+
+    // Keep linked user's avatar_url in sync when updating their linked profile portrait
+    if (d.photoUrl !== undefined) {
+      const linkedPerm = await db.get<{ user_id: string }>(
+        'SELECT user_id FROM user_permissions WHERE family_id = ? AND linked_member_id = ?',
+        familyId,
+        memberId
+      );
+      const targetUserId = linkedPerm?.user_id || cur.linkedUserId;
+      if (targetUserId) {
+        await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', d.photoUrl || null, targetUserId);
       }
     }
 

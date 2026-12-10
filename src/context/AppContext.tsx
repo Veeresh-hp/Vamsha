@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { Family, FamilyRole, Language, User } from '../../shared/types';
+import type { Family, FamilyRole, Gender, Language, User } from '../../shared/types';
 import { apiRequest, getStoredToken, setStoredToken } from '../lib/api';
 
 export interface FamilySummary extends Family {
   role: FamilyRole;
   linkedMemberId: string | null;
+  linkedMemberPhotoUrl?: string | null;
+  linkedMemberGender?: Gender;
+  linkedMemberName?: string | null;
 }
 
 interface ToastItem {

@@ -182,15 +182,22 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             </div>
 
             {/* User Profile Pill */}
-            <Link
-              to={activeFamily?.linkedMemberId ? `/members/${activeFamily.linkedMemberId}` : '/members/new'}
-              className="hidden sm:flex items-center gap-2 rounded-full border border-[#C1C8C3]/80 bg-white/80 py-1 pl-1.5 pr-3.5 hover:border-[#193D32] transition-colors dark:border-[#2E3A33] dark:bg-[#19221D]"
-            >
-              <Avatar name={user?.fullName || 'Profile'} src={user?.avatarUrl} size="sm" />
-              <span className="max-w-[120px] truncate text-xs font-semibold text-[#252923] dark:text-white">
-                {user?.fullName || 'My Profile'}
-              </span>
-            </Link>
+            {(() => {
+              const profileName = activeFamily?.linkedMemberName || user?.fullName || 'My Profile';
+              const profilePhoto = activeFamily?.linkedMemberPhotoUrl || user?.avatarUrl;
+              const profileGender = activeFamily?.linkedMemberGender;
+              return (
+                <Link
+                  to={activeFamily?.linkedMemberId ? `/members/${activeFamily.linkedMemberId}` : '/members/new'}
+                  className="hidden sm:flex items-center gap-2 rounded-full border border-[#C1C8C3]/80 bg-white/80 py-1 pl-1.5 pr-3.5 hover:border-[#193D32] transition-colors dark:border-[#2E3A33] dark:bg-[#19221D]"
+                >
+                  <Avatar name={profileName} src={profilePhoto} gender={profileGender} size="sm" />
+                  <span className="max-w-[120px] truncate text-xs font-semibold text-[#252923] dark:text-white">
+                    {profileName}
+                  </span>
+                </Link>
+              );
+            })()}
           </div>
         </div>
 

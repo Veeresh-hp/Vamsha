@@ -16,6 +16,7 @@ import {
   Skeleton,
   Textarea,
 } from '../components/ui';
+import { ImageCropModal } from '../components/ImageCropModal';
 
 const BLOOD_GROUP_OPTIONS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
 
@@ -32,6 +33,8 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
   const [branches, setBranches] = useState<FamilyBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [nickname, setNickname] = useState('');
@@ -193,15 +196,25 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !activeFamily) return;
+    e.target.value = '';
+    if (!file) return;
+    setCropFile(file);
+  };
+
+  const handleCroppedPhotoConfirm = async (croppedFile: File) => {
+    if (!activeFamily) return;
+    setUploadingPhoto(true);
     try {
-      const url = await uploadImage(activeFamily.id, file);
+      const url = await uploadImage(activeFamily.id, croppedFile);
       setPhotoUrl(url);
-      notify('Portrait uploaded');
+      setCropFile(null);
+      notify('Portrait cropped and uploaded');
     } catch (err: any) {
       notify(err.message, 'error');
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -252,6 +265,9 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
+        if (!activeFamily.linkedMemberId || activeFamily.linkedMemberId === memberId) {
+          await refreshFamilies(activeFamily.id);
+        }
         notify('Member details updated');
         navigate(`/members/${memberId}`);
       }
@@ -330,7 +346,7 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#C1C8C3] bg-white px-4 py-2 text-xs font-semibold text-[#193D32] hover:border-[#193D32] dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-[#E2F6E1]">
                   <Upload className="h-3.5 w-3.5" />
                   {isKn ? 'ಭಾವಚಿತ್ರ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ' : 'Upload Portrait'}
-                  <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                  <input type="file" accept="image/*" onChange={handlePhotoSelect} className="hidden" />
                 </label>
               </div>
             </div>
@@ -631,6 +647,14 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
           </div>
         </div>
       </div>
+
+      <ImageCropModal
+        open={Boolean(cropFile)}
+        file={cropFile}
+        onClose={() => setCropFile(null)}
+        onConfirm={handleCroppedPhotoConfirm}
+        uploading={uploadingPhoto}
+      />
     </form>
   );
 };

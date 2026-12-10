@@ -20,6 +20,7 @@ import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
 import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
 import { Avatar, Button, Modal, Select, Skeleton } from '../components/ui';
+import { ImageCropModal } from '../components/ImageCropModal';
 
 interface MemberDetailResponse {
   member: FamilyMember & { computedGeneration?: number };
@@ -32,7 +33,7 @@ interface MemberDetailResponse {
 
 export const MemberProfilePage: React.FC = () => {
   const { memberId } = useParams();
-  const { activeFamily, lang, notify } = useApp();
+  const { activeFamily, refreshFamilies, lang, notify } = useApp();
   const t = getT(lang);
   const isKn = lang === 'kn';
   const navigate = useNavigate();
@@ -51,6 +52,8 @@ export const MemberProfilePage: React.FC = () => {
   const [connectType, setConnectType] = useState<'parent' | 'child' | 'spouse' | 'sibling'>('parent');
   const [connectTargetId, setConnectTargetId] = useState('');
   const [connectSubtype, setConnectSubtype] = useState('biological');
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const loadData = async () => {
     if (!activeFamily || !memberId) return;
@@ -128,19 +131,34 @@ export const MemberProfilePage: React.FC = () => {
     }
   };
 
-  const handleQuickPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleQuickPhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !activeFamily || !memberId) return;
+    e.target.value = '';
+    if (!file) return;
+    setCropFile(file);
+  };
+
+  const handleCroppedQuickPhoto = async (croppedFile: File) => {
+    if (!activeFamily || !memberId) return;
+    setUploadingPhoto(true);
     try {
-      const url = await uploadImage(activeFamily.id, file);
+      const url = await uploadImage(activeFamily.id, croppedFile);
       await apiRequest(`/api/families/${activeFamily.id}/members/${memberId}`, {
         method: 'PATCH',
         body: JSON.stringify({ photoUrl: url }),
       });
+      setCropFile(null);
       notify('Profile photograph updated');
-      loadData();
+      await Promise.all([
+        loadData(),
+        !activeFamily.linkedMemberId || activeFamily.linkedMemberId === memberId
+          ? refreshFamilies(activeFamily.id)
+          : Promise.resolve(),
+      ]);
     } catch (err: any) {
       notify(err.message, 'error');
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -323,7 +341,7 @@ export const MemberProfilePage: React.FC = () => {
               className="absolute bottom-2 right-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#C1C8C3] bg-white text-[#193D32] shadow-sm opacity-90 hover:opacity-100 hover:bg-[#E2F6E1] transition"
             >
               <Camera className="h-4 w-4" />
-              <input type="file" accept="image/*" className="hidden" onChange={handleQuickPhotoUpload} />
+              <input type="file" accept="image/*" className="hidden" onChange={handleQuickPhotoSelect} />
             </label>
           </div>
 
@@ -693,6 +711,14 @@ export const MemberProfilePage: React.FC = () => {
           </Button>
         </div>
       </Modal>
+
+      <ImageCropModal
+        open={Boolean(cropFile)}
+        file={cropFile}
+        onClose={() => setCropFile(null)}
+        onConfirm={handleCroppedQuickPhoto}
+        uploading={uploadingPhoto}
+      />
     </div>
   );
 };

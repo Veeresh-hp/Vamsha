@@ -213,8 +213,21 @@ router.post('/:familyId/events', requireFamilyRole('editor'), async (req: Authed
     }
 
     const db = await getDb();
-    const id = uuid();
     const d = parsed.data;
+
+    // Prevent duplicate rows from accidental double-clicks or network retries of the exact same upload
+    const dupRow = await db.get<Record<string, unknown>>(
+      'SELECT * FROM family_photos WHERE family_id = ? AND photo_url = ? AND LOWER(title) = LOWER(?) LIMIT 1',
+      req.params.familyId,
+      d.photoUrl,
+      d.title.trim()
+    );
+    if (dupRow) {
+      res.status(200).json({ photo: mapPhoto(dupRow), deduplicated: true });
+      return;
+    }
+
+    const id = uuid();
     await db.run(
       `INSERT INTO family_events (
         id, family_id, title, title_kn, event_type, event_date, generation, location,
@@ -248,6 +261,78 @@ router.post('/:familyId/events', requireFamilyRole('editor'), async (req: Authed
 
     const row = (await db.get<Record<string, unknown>>('SELECT * FROM family_events WHERE id = ?', id))!;
     res.status(201).json({ event: mapEvent(row) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:familyId/events/:eventId', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const schema = z.object({
+      title: z.string().min(2).optional(),
+      titleKn: z.string().nullable().optional(),
+      eventType: z.enum(['birth', 'marriage', 'death', 'migration', 'achievement', 'reunion', 'historical', 'custom']).optional(),
+      eventDate: z.string().min(4).optional(),
+      generation: z.number().int().nullable().optional(),
+      location: z.string().nullable().optional(),
+      description: z.string().nullable().optional(),
+      descriptionKn: z.string().nullable().optional(),
+      photoUrl: z.string().nullable().optional(),
+      memberIds: z.array(z.string()).optional(),
+      reminderEnabled: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid event update' });
+      return;
+    }
+
+    const db = await getDb();
+    const existingRow = await db.get<Record<string, unknown>>(
+      'SELECT * FROM family_events WHERE id = ? AND family_id = ?',
+      req.params.eventId,
+      req.params.familyId
+    );
+    if (!existingRow) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const cur = mapEvent(existingRow);
+    const d = parsed.data;
+    await db.run(
+      `UPDATE family_events SET
+        title = ?, title_kn = ?, event_type = ?, event_date = ?, generation = ?,
+        location = ?, description = ?, description_kn = ?, photo_url = ?,
+        member_ids = ?, reminder_enabled = ?
+       WHERE id = ? AND family_id = ?`,
+      d.title ? d.title.trim() : cur.title,
+      d.titleKn !== undefined ? d.titleKn : cur.titleKn ?? null,
+      d.eventType ?? cur.eventType,
+      d.eventDate ?? cur.eventDate,
+      d.generation !== undefined ? d.generation : cur.generation ?? null,
+      d.location !== undefined ? d.location : cur.location ?? null,
+      d.description !== undefined ? d.description : cur.description ?? null,
+      d.descriptionKn !== undefined ? d.descriptionKn : cur.descriptionKn ?? null,
+      d.photoUrl !== undefined ? d.photoUrl : cur.photoUrl ?? null,
+      JSON.stringify(d.memberIds !== undefined ? d.memberIds : cur.memberIds),
+      (d.reminderEnabled !== undefined ? d.reminderEnabled : cur.reminderEnabled) ? 1 : 0,
+      req.params.eventId,
+      req.params.familyId
+    );
+
+    await logActivity({
+      familyId: req.params.familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'updated_event',
+      entityType: 'event',
+      entityId: req.params.eventId,
+      details: { title: d.title || cur.title },
+    });
+
+    const updated = (await db.get<Record<string, unknown>>('SELECT * FROM family_events WHERE id = ?', req.params.eventId))!;
+    res.json({ event: mapEvent(updated) });
   } catch (err) {
     next(err);
   }
@@ -344,8 +429,21 @@ router.post('/:familyId/photos', requireFamilyRole('editor'), async (req: Authed
     }
 
     const db = await getDb();
-    const id = uuid();
     const d = parsed.data;
+
+    // Prevent duplicate rows from accidental double-clicks or network retries of the exact same upload
+    const dupRow = await db.get<Record<string, unknown>>(
+      'SELECT * FROM family_photos WHERE family_id = ? AND photo_url = ? AND LOWER(title) = LOWER(?) LIMIT 1',
+      req.params.familyId,
+      d.photoUrl,
+      d.title.trim()
+    );
+    if (dupRow) {
+      res.status(200).json({ photo: mapPhoto(dupRow), deduplicated: true });
+      return;
+    }
+
+    const id = uuid();
     await db.run(
       `INSERT INTO family_photos (
         id, family_id, album_id, title, caption, photo_url, taken_date, location, branch_id, generation, tagged_member_ids, uploaded_by
@@ -376,6 +474,73 @@ router.post('/:familyId/photos', requireFamilyRole('editor'), async (req: Authed
 
     const row = (await db.get<Record<string, unknown>>('SELECT * FROM family_photos WHERE id = ?', id))!;
     res.status(201).json({ photo: mapPhoto(row) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:familyId/photos/:photoId', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const schema = z.object({
+      albumId: z.string().nullable().optional(),
+      title: z.string().min(1).optional(),
+      caption: z.string().nullable().optional(),
+      photoUrl: z.string().min(1).optional(),
+      takenDate: z.string().nullable().optional(),
+      location: z.string().nullable().optional(),
+      branchId: z.string().nullable().optional(),
+      generation: z.number().int().nullable().optional(),
+      taggedMemberIds: z.array(z.string()).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid photo update' });
+      return;
+    }
+
+    const db = await getDb();
+    const existingRow = await db.get<Record<string, unknown>>(
+      'SELECT * FROM family_photos WHERE id = ? AND family_id = ?',
+      req.params.photoId,
+      req.params.familyId
+    );
+    if (!existingRow) {
+      res.status(404).json({ error: 'Photo not found' });
+      return;
+    }
+
+    const cur = mapPhoto(existingRow);
+    const d = parsed.data;
+    await db.run(
+      `UPDATE family_photos SET
+        album_id = ?, title = ?, caption = ?, photo_url = ?, taken_date = ?,
+        location = ?, branch_id = ?, generation = ?, tagged_member_ids = ?
+       WHERE id = ? AND family_id = ?`,
+      d.albumId !== undefined ? d.albumId : cur.albumId ?? null,
+      d.title ? d.title.trim() : cur.title,
+      d.caption !== undefined ? d.caption : cur.caption ?? null,
+      d.photoUrl ?? cur.photoUrl,
+      d.takenDate !== undefined ? d.takenDate : cur.takenDate ?? null,
+      d.location !== undefined ? d.location : cur.location ?? null,
+      d.branchId !== undefined ? d.branchId : cur.branchId ?? null,
+      d.generation !== undefined ? d.generation : cur.generation ?? null,
+      JSON.stringify(d.taggedMemberIds !== undefined ? d.taggedMemberIds : cur.taggedMemberIds),
+      req.params.photoId,
+      req.params.familyId
+    );
+
+    await logActivity({
+      familyId: req.params.familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'updated_photo',
+      entityType: 'photo',
+      entityId: req.params.photoId,
+      details: { title: d.title || cur.title },
+    });
+
+    const updated = (await db.get<Record<string, unknown>>('SELECT * FROM family_photos WHERE id = ?', req.params.photoId))!;
+    res.json({ photo: mapPhoto(updated) });
   } catch (err) {
     next(err);
   }

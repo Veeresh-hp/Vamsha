@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Cake, CalendarHeart, Clock, Heart, MapPin, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Cake, CalendarHeart, Clock, Edit3, Heart, MapPin, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { EventType, FamilyEvent, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { apiRequest, uploadImage } from '../lib/api';
-import { formatDmyInput, toStorageIso } from '../lib/dateFormat';
+import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
 import {
   Avatar,
   Button,
@@ -27,6 +27,8 @@ export const TimelinePage: React.FC = () => {
   const [filterType, setFilterType] = useState<string>('');
   const [filterGen, setFilterGen] = useState<string>('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [savingEvent, setSavingEvent] = useState(false);
 
   const [title, setTitle] = useState('');
   const [titleKn, setTitleKn] = useState('');
@@ -62,31 +64,72 @@ export const TimelinePage: React.FC = () => {
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !activeFamily) return;
     const url = await uploadImage(activeFamily.id, file);
     setPhotoUrl(url);
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openNewModal = () => {
+    setEditingEventId(null);
+    setTitle('');
+    setTitleKn('');
+    setEventType('historical');
+    setEventDate('');
+    setLocation('');
+    setGeneration('');
+    setDescription('');
+    setPhotoUrl('');
+    setMemberIds([]);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (ev: FamilyEvent) => {
+    setEditingEventId(ev.id);
+    setTitle(ev.title);
+    setTitleKn(ev.titleKn || '');
+    setEventType(ev.eventType);
+    setEventDate(toDisplayDmy(ev.eventDate));
+    setLocation(ev.location || '');
+    setGeneration(ev.generation ? String(ev.generation) : '');
+    setDescription(ev.description || '');
+    setPhotoUrl(ev.photoUrl || '');
+    setMemberIds(ev.memberIds || []);
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFamily) return;
+    if (!activeFamily || savingEvent) return;
+    setSavingEvent(true);
     try {
-      await apiRequest(`/api/families/${activeFamily.id}/events`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title,
-          titleKn: titleKn || null,
-          eventType,
-          eventDate: toStorageIso(eventDate) || eventDate,
-          generation: generation ? Number(generation) : null,
-          location: location || null,
-          description: description || null,
-          photoUrl: photoUrl || null,
-          memberIds,
-          reminderEnabled: true,
-        }),
-      });
+      const payload = {
+        title,
+        titleKn: titleKn || null,
+        eventType,
+        eventDate: toStorageIso(eventDate) || eventDate,
+        generation: generation ? Number(generation) : null,
+        location: location || null,
+        description: description || null,
+        photoUrl: photoUrl || null,
+        memberIds,
+        reminderEnabled: true,
+      };
+      if (editingEventId) {
+        await apiRequest(`/api/families/${activeFamily.id}/events/${editingEventId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        notify('Timeline milestone updated');
+      } else {
+        await apiRequest(`/api/families/${activeFamily.id}/events`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        notify('Timeline milestone added');
+      }
       setModalOpen(false);
+      setEditingEventId(null);
       setTitle('');
       setTitleKn('');
       setEventDate('');
@@ -95,10 +138,11 @@ export const TimelinePage: React.FC = () => {
       setDescription('');
       setPhotoUrl('');
       setMemberIds([]);
-      notify('Timeline milestone added');
       load();
     } catch (err: any) {
       notify(err.message, 'error');
+    } finally {
+      setSavingEvent(false);
     }
   };
 
@@ -156,7 +200,7 @@ export const TimelinePage: React.FC = () => {
           </p>
         </div>
 
-        <Button onClick={() => setModalOpen(true)}>
+        <Button onClick={openNewModal}>
           <Plus className="h-4 w-4" /> {isKn ? 'ಘಟನೆ ಸೇರಿಸಿ' : 'Add Milestone'}
         </Button>
       </div>
@@ -210,12 +254,12 @@ export const TimelinePage: React.FC = () => {
           icon={<Clock className="h-8 w-8" />}
           title="No timeline milestones yet"
           description="Record important births, marriages, migrations, reunions, and historical milestones."
-          action={<Button onClick={() => setModalOpen(true)}>Add First Milestone</Button>}
+          action={<Button onClick={openNewModal}>Add First Milestone</Button>}
         />
       ) : (
         <div className="relative space-y-6 pl-8 sm:pl-24 before:absolute before:left-3 sm:before:left-[72px] before:top-3 before:bottom-3 before:w-0.5 before:bg-[#C1C8C3]/80 dark:before:bg-[#2E3A33]">
           {visibleEvents.map((ev) => {
-            const year = ev.eventDate.slice(0, 4);
+            const year = extractYearFromDate(ev.eventDate) || ev.eventDate.slice(0, 4);
             return (
               <div key={ev.id} className="relative">
                 {/* Year Anchor Badge on Desktop */}
@@ -232,7 +276,7 @@ export const TimelinePage: React.FC = () => {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono-heritage rounded-full bg-[#E2F6E1] px-3 py-0.5 text-xs font-medium text-[#12362C]">
-                          {ev.eventDate}
+                          {toDisplayDmy(ev.eventDate)}
                         </span>
                         <span className="rounded-full bg-[#FFEFD7] px-3 py-0.5 text-xs font-medium capitalize text-[#412D00]">
                           {ev.eventType}
@@ -255,13 +299,24 @@ export const TimelinePage: React.FC = () => {
                       )}
                     </div>
 
-                    <button
-                      onClick={() => handleDelete(ev.id)}
-                      title="Delete event"
-                      className="rounded-full p-2 text-[#717975] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(ev)}
+                        title="Edit event"
+                        className="rounded-full p-2 text-[#717975] hover:bg-[#E2F6E1] hover:text-[#193D32] cursor-pointer"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(ev.id)}
+                        title="Delete event"
+                        className="rounded-full p-2 text-[#717975] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {(ev.description || ev.descriptionKn) && (
@@ -302,8 +357,12 @@ export const TimelinePage: React.FC = () => {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Family Timeline Milestone">
-        <form onSubmit={handleCreate} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => !savingEvent && setModalOpen(false)}
+        title={editingEventId ? 'Edit Family Timeline Milestone' : 'Add Family Timeline Milestone'}
+      >
+        <form onSubmit={handleSave} className="space-y-4">
           <Input label="Event Title (English) *" required value={title} onChange={(e) => setTitle(e.target.value)} />
           <Input label="Event Title (Kannada, optional)" value={titleKn} onChange={(e) => setTitleKn(e.target.value)} />
           <div className="grid grid-cols-2 gap-3">
@@ -360,8 +419,10 @@ export const TimelinePage: React.FC = () => {
             <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
           </label>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Milestone</Button>
+            <Button type="button" variant="outline" disabled={savingEvent} onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingEvent} disabled={savingEvent}>
+              {editingEventId ? 'Save Changes' : 'Save Milestone'}
+            </Button>
           </div>
         </form>
       </Modal>

@@ -1000,75 +1000,113 @@ export function computeGenerations(members: FamilyMember[], relationships: Relat
   const activeIds = Array.from(graph.memberMap.keys());
   if (activeIds.length === 0) return gens;
 
-  // Start from any explicit generation or roots (no parents)
-  const queue: string[] = [];
+  // Explicit manual generation pins set by Admin/Editor
+  const pinnedGens = new Map<string, number>();
   for (const id of activeIds) {
     const m = graph.memberMap.get(id)!;
-    const p = graph.parents.get(id) || [];
-    if (p.length === 0) {
-      gens.set(id, m.generation ?? 1);
-      queue.push(id);
+    if (typeof m.generation === 'number' && Number.isFinite(m.generation) && m.generation >= 1) {
+      pinnedGens.set(id, Math.round(m.generation));
     }
   }
 
-  // Fallback if cycle or all nodes had parents
-  if (queue.length === 0) {
-    gens.set(activeIds[0], graph.memberMap.get(activeIds[0])?.generation ?? 1);
-    queue.push(activeIds[0]);
-  }
+  // Compute longest downward depth (children/descendants) so deepest ancestral roots anchor first
+  const depthMemo = new Map<string, number>();
+  const visiting = new Set<string>();
+  const getDownwardDepth = (id: string): number => {
+    if (depthMemo.has(id)) return depthMemo.get(id)!;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let maxChild = 0;
+    for (const c of graph.children.get(id) || []) {
+      maxChild = Math.max(maxChild, 1 + getDownwardDepth(c.id));
+    }
+    visiting.delete(id);
+    depthMemo.set(id, maxChild);
+    return maxChild;
+  };
+  for (const id of activeIds) getDownwardDepth(id);
 
-  // Propagate across components
-  const propagate = (startNodes: string[]) => {
-    const q = [...startNodes];
+  // Propagate structural generation offsets (+1 child, -1 parent, 0 spouse/sibling) within each component
+  const propagateFrom = (seeds: string[], normalizeToOne: boolean) => {
+    const componentIds: string[] = [];
+    const seenInRun = new Set<string>();
+    const q = [...seeds];
+    for (const s of q) {
+      if (!seenInRun.has(s)) {
+        seenInRun.add(s);
+        componentIds.push(s);
+      }
+    }
+
     while (q.length > 0) {
       const u = q.shift()!;
       const gu = gens.get(u)!;
+
+      const relax = (targetId: string, candidateGen: number, allowBumpDownward = false) => {
+        const cur = gens.get(targetId);
+        if (cur === undefined || (allowBumpDownward && cur < candidateGen)) {
+          gens.set(targetId, candidateGen);
+          if (!seenInRun.has(targetId)) {
+            seenInRun.add(targetId);
+            componentIds.push(targetId);
+          }
+          q.push(targetId);
+        }
+      };
+
       for (const c of graph.children.get(u) || []) {
-        const expected = gu + 1;
-        if (!gens.has(c.id) || gens.get(c.id)! < expected) {
-          gens.set(c.id, expected);
-          q.push(c.id);
-        }
-      }
-      for (const p of graph.parents.get(u) || []) {
-        if (!gens.has(p.id)) {
-          gens.set(p.id, gu - 1);
-          q.push(p.id);
-        }
+        relax(c.id, gu + 1, true);
       }
       for (const s of graph.spouses.get(u) || []) {
-        if (!gens.has(s.id)) {
-          gens.set(s.id, gu);
-          q.push(s.id);
-        }
+        relax(s.id, gu, false);
       }
       for (const sib of graph.siblings.get(u) || []) {
-        if (!gens.has(sib.id)) {
-          gens.set(sib.id, gu);
-          q.push(sib.id);
+        relax(sib.id, gu, false);
+      }
+      for (const p of graph.parents.get(u) || []) {
+        relax(p.id, gu - 1, false);
+      }
+    }
+
+    if (normalizeToOne && componentIds.length > 0) {
+      const seedPinned = seeds.some((id) => pinnedGens.has(id));
+      let minG = Infinity;
+      for (const id of componentIds) {
+        const g = gens.get(id)!;
+        if (g < minG) minG = g;
+      }
+      if (minG !== Infinity && (minG < 1 || (!seedPinned && minG !== 1))) {
+        const shift = 1 - minG;
+        for (const id of componentIds) {
+          gens.set(id, gens.get(id)! + shift);
         }
       }
     }
   };
 
-  propagate(queue);
-  for (const id of activeIds) {
+  // 1. Anchor each unvisited component at the parentless ancestor with deepest descendant chain
+  const roots = activeIds
+    .filter((id) => (graph.parents.get(id) || []).length === 0)
+    .sort((a, b) => (depthMemo.get(b) || 0) - (depthMemo.get(a) || 0));
+
+  for (const id of roots) {
     if (!gens.has(id)) {
-      gens.set(id, graph.memberMap.get(id)?.generation ?? 1);
-      propagate([id]);
+      gens.set(id, pinnedGens.get(id) ?? 1);
+      propagateFrom([id], true);
     }
   }
 
-  // Normalize so minimum generation starts at 1
-  let minGen = Infinity;
-  for (const g of gens.values()) {
-    if (g < minGen) minGen = g;
-  }
-  if (minGen !== Infinity && minGen !== 1) {
-    const shift = 1 - minGen;
-    for (const [id, g] of gens.entries()) {
-      gens.set(id, g + shift);
+  // 2. Fallback if cycle or all remaining nodes have parents
+  for (const id of activeIds) {
+    if (!gens.has(id)) {
+      gens.set(id, pinnedGens.get(id) ?? 1);
+      propagateFrom([id], true);
     }
+  }
+
+  // 3. Apply explicit manual Admin/Editor generation pins without distorting unrelated branches
+  for (const [id, g] of pinnedGens.entries()) {
+    gens.set(id, g);
   }
 
   return gens;

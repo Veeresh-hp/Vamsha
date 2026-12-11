@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FamilyBranch, FamilyMember, Gender, Relationship } from '../../shared/types';
-import { calculateRelationship } from '../../shared/relationshipEngine';
+import { calculateRelationship, computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest } from '../lib/api';
@@ -74,6 +74,27 @@ export const FamilyTreePage: React.FC = () => {
   const [existingFatherId, setExistingFatherId] = useState('');
   const [existingMotherId, setExistingMotherId] = useState('');
   const [savingQuick, setSavingQuick] = useState(false);
+  const [updatingGen, setUpdatingGen] = useState(false);
+
+  const treeGens = useMemo(() => computeGenerations(members, relationships), [members, relationships]);
+
+  const handleManualGenerationChange = async (member: FamilyMember, nextGen: string) => {
+    if (!activeFamily) return;
+    setUpdatingGen(true);
+    try {
+      const genValue = nextGen ? Number(nextGen) : null;
+      await apiRequest(`/api/families/${activeFamily.id}/members/${member.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ generation: genValue }),
+      });
+      notify(genValue ? `${member.fullName} moved to Generation ${genValue}` : `${member.fullName} set to Auto generation`);
+      await loadTree(member.id);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setUpdatingGen(false);
+    }
+  };
 
   const loadTree = async (selectIdAfter?: string) => {
     if (!activeFamily) return;
@@ -781,6 +802,37 @@ export const FamilyTreePage: React.FC = () => {
                 <div className="mt-0.5 truncate text-sm font-semibold text-[#252923] dark:text-white">
                   {selectedMember.nativePlace || selectedMember.currentLocation || '—'}
                 </div>
+              </div>
+              <div className="col-span-2 flex items-center justify-between gap-3 rounded-2xl bg-[#F5F4EF] px-4 py-2.5 dark:bg-[#1E2722]">
+                <div>
+                  <div className="text-[11px] text-[#717975] dark:text-[#8E9B92]">
+                    {lang === 'kn' ? 'ತಲೆಮಾರು (Generation)' : 'Generation'}
+                  </div>
+                  <div className="text-xs font-semibold text-[#252923] dark:text-white">
+                    {lang === 'kn'
+                      ? `ತಲೆಮಾರು ${treeGens.get(selectedMember.id) ?? selectedMember.generation ?? 1}`
+                      : `Generation ${treeGens.get(selectedMember.id) ?? selectedMember.generation ?? 1}`}
+                    <span className="ml-1.5 text-[10px] font-medium text-[#717975]">
+                      ({selectedMember.generation ? 'Manual' : 'Auto'})
+                    </span>
+                  </div>
+                </div>
+                {activeFamily?.role !== 'viewer' && (
+                  <select
+                    aria-label="Edit Member Generation"
+                    disabled={updatingGen}
+                    value={selectedMember.generation ? String(selectedMember.generation) : ''}
+                    onChange={(e) => handleManualGenerationChange(selectedMember, e.target.value)}
+                    className="rounded-xl border border-[#C1C8C3]/90 bg-white px-2.5 py-1.5 text-xs font-medium text-[#252923] focus:border-[#193D32] focus:outline-none dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-white cursor-pointer"
+                  >
+                    <option value="">Auto ({treeGens.get(selectedMember.id) ?? 1})</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((g) => (
+                      <option key={g} value={String(g)}>
+                        Gen {g}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 

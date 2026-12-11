@@ -586,9 +586,10 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
               <Input
                 label={t.memberForm.generation}
                 type="number"
+                min={1}
                 value={generation}
                 onChange={(e) => setGeneration(e.target.value)}
-                placeholder="Auto-calculated if left blank"
+                placeholder="Blank = Auto, or 1, 2, 3..."
               />
             </div>
             <Textarea label={t.memberForm.notes} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />

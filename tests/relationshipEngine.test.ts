@@ -186,9 +186,19 @@ describe('Vamsha Graph Relationship Engine', () => {
     const gens = computeGenerations(members, relationships);
     expect(gens.get('ggf')).toBe(1);
     expect(gens.get('pgf')).toBe(2);
+    expect(gens.get('pgm')).toBe(2);
     expect(gens.get('father')).toBe(3);
+    expect(gens.get('secondWife')).toBe(3);
+    expect(gens.get('lakshmi')).toBe(3);
+    expect(gens.get('fil')).toBe(3);
     expect(gens.get('veeresh')).toBe(4);
+    expect(gens.get('priya')).toBe(4);
+    expect(gens.get('arjun')).toBe(4);
     expect(gens.get('aarav')).toBe(5);
+
+    // Explicit manual generation override is respected
+    const manualMembers = members.map((m) => (m.id === 'lakshmi' ? { ...m, generation: 2 } : m));
+    expect(computeGenerations(manualMembers, relationships).get('lakshmi')).toBe(2);
 
     const common = findCommonAncestors('veeresh', 'aditya', members, relationships);
     expect(common.map((c) => c.member.id)).toContain('pgf');

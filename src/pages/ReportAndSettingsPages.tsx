@@ -1105,6 +1105,8 @@ export const AdminDashboardPage: React.FC = () => {
   const { activeFamily, lang, notify } = useApp();
   const t = getT(lang);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
+  const [members, setMembers] = useState<Array<FamilyMember & { computedGeneration?: number }>>([]);
+  const [memberFilter, setMemberFilter] = useState('');
   const [duplicates, setDuplicates] = useState<Array<{ name: string; members: FamilyMember[] }>>([]);
   const [pendingMembers, setPendingMembers] = useState<FamilyMember[]>([]);
   const [missingIssues, setMissingIssues] = useState<MissingInfoIssue[]>([]);
@@ -1114,20 +1116,39 @@ export const AdminDashboardPage: React.FC = () => {
     if (!activeFamily) return;
     setLoading(true);
     try {
-      const [aRes, mRes] = await Promise.all([
+      const [aRes, mRes, listRes] = await Promise.all([
         apiRequest<{ logs: ActivityLog[]; duplicateCandidates: Array<{ name: string; members: FamilyMember[] }>; pendingMembers: FamilyMember[] }>(
           `/api/families/${activeFamily.id}/admin`
         ),
         apiRequest<{ issues: MissingInfoIssue[] }>(`/api/families/${activeFamily.id}/members/missing-info`),
+        apiRequest<{ members: Array<FamilyMember & { computedGeneration?: number }> }>(
+          `/api/families/${activeFamily.id}/members`
+        ),
       ]);
       setLogs(aRes.logs);
       setDuplicates(aRes.duplicateCandidates);
       setPendingMembers(aRes.pendingMembers);
       setMissingIssues(mRes.issues);
+      setMembers(listRes.members);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateMemberGeneration = async (member: FamilyMember, nextGen: string) => {
+    if (!activeFamily) return;
+    try {
+      const genVal = nextGen ? Number(nextGen) : null;
+      await apiRequest(`/api/families/${activeFamily.id}/members/${member.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ generation: genVal }),
+      });
+      notify(genVal ? `${member.fullName} set to Generation ${genVal}` : `${member.fullName} reset to Auto generation`);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
     }
   };
 
@@ -1167,6 +1188,70 @@ export const AdminDashboardPage: React.FC = () => {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="p-6 space-y-4 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-editorial text-xl font-semibold">
+                Member &amp; Generation Editor ({members.length})
+              </h2>
+              <p className="text-xs text-[#717975]">
+                Manually override any member’s generation placement or open their full record to edit.
+              </p>
+            </div>
+            <input
+              type="text"
+              value={memberFilter}
+              onChange={(e) => setMemberFilter(e.target.value)}
+              placeholder="Filter members..."
+              className="w-full sm:w-56 rounded-xl border border-[#C1C8C3]/80 bg-[#F8F7F2] px-3 py-1.5 text-xs focus:border-[#193D32] focus:outline-none dark:border-[#2E3A33] dark:bg-[#1E2722]"
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto divide-y divide-[#C1C8C3]/40 rounded-2xl border border-[#C1C8C3]/50 dark:divide-[#2A352E] dark:border-[#2A352E]">
+            {members
+              .filter((m) => !memberFilter.trim() || m.fullName.toLowerCase().includes(memberFilter.trim().toLowerCase()))
+              .map((m) => {
+                const effGen = m.generation ?? m.computedGeneration ?? 1;
+                return (
+                  <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar name={m.fullName} src={m.photoUrl} gender={m.gender} size="sm" />
+                      <div className="min-w-0">
+                        <Link to={`/members/${m.id}`} className="font-semibold text-[#252923] hover:underline dark:text-white">
+                          {m.fullName}
+                        </Link>
+                        <div className="text-[11px] text-[#717975]">
+                          {m.currentLocation || m.nativePlace || 'No location'} • Gen {effGen}{' '}
+                          {m.generation ? '(Manual)' : '(Auto)'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={`Generation for ${m.fullName}`}
+                        value={m.generation ? String(m.generation) : ''}
+                        onChange={(e) => updateMemberGeneration(m, e.target.value)}
+                        className="rounded-xl border border-[#C1C8C3]/90 bg-[#F8F7F2] px-2.5 py-1 text-xs font-medium text-[#252923] focus:border-[#193D32] focus:outline-none dark:border-[#2E3A33] dark:bg-[#1E2722] dark:text-white cursor-pointer"
+                      >
+                        <option value="">Auto ({m.computedGeneration ?? 1})</option>
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((g) => (
+                          <option key={g} value={String(g)}>
+                            Gen {g}
+                          </option>
+                        ))}
+                      </select>
+                      <Link
+                        to={`/members/${m.id}/edit`}
+                        className="rounded-xl border border-[#C1C8C3]/80 bg-white px-2.5 py-1 text-xs font-semibold text-[#193D32] hover:border-[#193D32] dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-[#A5B9A5]"
+                      >
+                        Edit
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </Card>
+
         <Card className="p-6 space-y-3">
           <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
             <AlertTriangle className="h-4.5 w-4.5 text-[#9A7A3E]" /> Duplicate Record Monitor

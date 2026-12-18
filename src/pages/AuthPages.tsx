@@ -1,67 +1,54 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Network, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Network, Sparkles } from 'lucide-react';
 import { useApp, type FamilySummary } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import type { User } from '../../shared/types';
 import { Button, Input, LocationSuggestInput, Select } from '../components/ui';
 
-const QUICK_FAMILY_EMAILS = [
-  { email: 'veereshhp2004@gmail.com', label: 'Veeresh H P', badge: 'Admin • Owner' },
-  { email: 'veereshhp04@gmail.com', label: 'Veeresh H P', badge: 'Auto Sign-In' },
-  { email: 'suprithahp04@gmail.com', label: 'Supritha H P', badge: 'Auto Sign-In' },
-];
-
 export const LoginPage: React.FC = () => {
-  const { loginWithToken, quickSignIn, notify } = useApp();
+  const { loginWithToken, notify } = useApp();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get('redirect') || '/dashboard';
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => localStorage.getItem('vamsha_last_email') || '');
   const [password, setPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [quickLoadingEmail, setQuickLoadingEmail] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [devTokenHint, setDevTokenHint] = useState<string | null>(null);
 
-  const isAutoEmail = QUICK_FAMILY_EMAILS.some(
-    (item) => item.email.toLowerCase() === email.trim().toLowerCase()
-  );
-
-  const handleQuickFamilySignIn = async (targetEmail: string) => {
-    setQuickLoadingEmail(targetEmail);
-    try {
-      await quickSignIn(targetEmail);
-      notify(`Signed in automatically as ${targetEmail}`);
-      navigate(redirect);
-    } catch (err: any) {
-      notify(err.message, 'error');
-    } finally {
-      setQuickLoadingEmail(null);
-    }
-  };
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
       const res = await apiRequest<{
-        token: string;
-        user: User;
+        token?: string;
+        user?: User;
         families?: FamilySummary[];
         defaultFamilyId?: string;
         autoSignedIn?: boolean;
+        requiresPassword?: boolean;
       }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password: password || undefined }),
+        body: JSON.stringify({ email: email.trim(), password: password || undefined }),
       });
-      await loginWithToken(res.token, res.user, res.defaultFamilyId, res.families);
-      notify(res.autoSignedIn ? `Signed in automatically as ${res.user.email}` : 'Welcome back to Vamsha!');
-      navigate(redirect);
+
+      if (res.requiresPassword) {
+        setNeedsPassword(true);
+        return;
+      }
+
+      if (res.token && res.user) {
+        localStorage.setItem('vamsha_last_email', res.user.email);
+        await loginWithToken(res.token, res.user, res.defaultFamilyId, res.families);
+        notify(res.autoSignedIn ? `Signed in automatically as ${res.user.email}` : 'Welcome back to Vamsha!');
+        navigate(redirect);
+      }
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
@@ -135,49 +122,9 @@ export const LoginPage: React.FC = () => {
             {forgotMode ? 'Reset Your Password' : 'Sign In to Your Family Heritage'}
           </h1>
           <p className="mt-1 text-xs text-[#414845] dark:text-[#A5B9A5]">
-            Instant 1-click access for family emails or sign in with your account.
+            Enter your email to sign in automatically or access your private family tree.
           </p>
         </div>
-
-        {/* Instant Auto Sign-In Cards for Authorized Family Emails */}
-        {!forgotMode && (
-          <div className="rounded-2xl border border-[#C1C8C3]/60 bg-[#F5F4EF] p-3.5 space-y-2 dark:border-[#2E3A33] dark:bg-[#1E2722]">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#414845] dark:text-[#A5B9A5]">
-              <span>Instant Family Sign-In</span>
-              <ShieldCheck className="h-3.5 w-3.5 text-[#193D32] dark:text-[#A5B9A5]" />
-            </div>
-            <div className="space-y-1.5">
-              {QUICK_FAMILY_EMAILS.map((item) => {
-                const isBusy = quickLoadingEmail === item.email;
-                return (
-                  <button
-                    key={item.email}
-                    type="button"
-                    disabled={Boolean(quickLoadingEmail)}
-                    onClick={() => handleQuickFamilySignIn(item.email)}
-                    className="flex w-full items-center justify-between rounded-xl border border-[#C1C8C3]/70 bg-white px-3 py-2 text-left transition hover:border-[#193D32] hover:bg-[#E2F6E1]/40 cursor-pointer disabled:opacity-60 dark:border-[#2E3A33] dark:bg-[#171E1A] dark:hover:bg-[#193D32]/40"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-[#252923] dark:text-white">
-                        {item.email}
-                      </div>
-                      <div className="text-[11px] text-[#717975]">{item.label}</div>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
-                        item.email === 'veereshhp2004@gmail.com'
-                          ? 'bg-[#193D32] text-white'
-                          : 'bg-[#E2F6E1] text-[#12362C]'
-                      }`}
-                    >
-                      {isBusy ? 'Signing in...' : item.badge}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
         {!forgotMode ? (
           <form onSubmit={handleLogin} className="space-y-4">
@@ -186,15 +133,14 @@ export const LoginPage: React.FC = () => {
               type="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com"
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setNeedsPassword(false);
+                setPassword('');
+              }}
+              placeholder="Enter your email"
             />
-            {isAutoEmail ? (
-              <div className="flex items-center gap-2 rounded-xl bg-[#E2F6E1]/80 px-3 py-2 text-xs font-medium text-[#12362C] dark:bg-[#193D32]/40 dark:text-[#E2F6E1]">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>Automatic sign-in enabled — no password needed.</span>
-              </div>
-            ) : (
+            {needsPassword && (
               <>
                 <Input
                   label="Password"
@@ -216,7 +162,7 @@ export const LoginPage: React.FC = () => {
               </>
             )}
             <Button type="submit" loading={loading} className="w-full" size="lg">
-              {isAutoEmail ? 'Sign In Automatically' : 'Sign In'}
+              {needsPassword ? 'Sign In' : 'Continue'}
               <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
@@ -319,6 +265,7 @@ export const SignUpPage: React.FC = () => {
           preferredLang,
         }),
       });
+      localStorage.setItem('vamsha_last_email', res.user.email);
       await loginWithToken(res.token, res.user, res.defaultFamilyId, res.families);
       notify('Your Vamsha family tree has been created!');
       navigate('/dashboard');
@@ -404,7 +351,7 @@ export const SignUpPage: React.FC = () => {
         </form>
 
         <p className="text-center text-xs text-[#414845] dark:text-[#A5B9A5]">
-          Already have an account or auto sign-in email?{' '}
+          Already have an account?{' '}
           <Link to="/login" className="font-semibold text-[#193D32] hover:underline dark:text-[#E2F6E1]">
             Sign in
           </Link>

@@ -112,24 +112,6 @@ router.post('/login', async (req, res, next) => {
     const emailClean = parsed.data.email.trim().toLowerCase();
 
     // Instant automatic sign-in for trusted family emails without requiring a password
-    if (isTrustedAutoEmail(emailClean) && !parsed.data.password) {
-      const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
-      const token = await signAuthToken(provisioned.user.id);
-      res.json({
-        token,
-        user: provisioned.user,
-        families: provisioned.families,
-        defaultFamilyId: provisioned.defaultFamilyId,
-        autoSignedIn: true,
-      });
-      return;
-    }
-
-    const row = await db.get<Record<string, unknown> & { password_hash: string }>(
-      'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
-      emailClean
-    );
-
     if (isTrustedAutoEmail(emailClean)) {
       const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
       const token = await signAuthToken(provisioned.user.id);
@@ -143,7 +125,17 @@ router.post('/login', async (req, res, next) => {
       return;
     }
 
-    if (!row || !parsed.data.password || !(await bcrypt.compare(parsed.data.password, row.password_hash))) {
+    if (!parsed.data.password) {
+      res.json({ requiresPassword: true });
+      return;
+    }
+
+    const row = await db.get<Record<string, unknown> & { password_hash: string }>(
+      'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
+      emailClean
+    );
+
+    if (!row || !(await bcrypt.compare(parsed.data.password, row.password_hash))) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }

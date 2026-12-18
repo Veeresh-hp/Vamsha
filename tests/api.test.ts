@@ -172,5 +172,12 @@ describe('Vamsha Backend API Integration', () => {
       body: JSON.stringify({ email: 'random-stranger@example.com' }),
     });
     expect(blocked.status).toBe(403);
+
+    const standardStep1 = await req('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'random-stranger@example.com' }),
+    });
+    expect(standardStep1.status).toBe(200);
+    expect(standardStep1.data.requiresPassword).toBe(true);
   });
 });

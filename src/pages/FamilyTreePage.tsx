@@ -16,7 +16,7 @@ import type { FamilyBranch, FamilyMember, Gender, Relationship } from '../../sha
 import { calculateRelationship, computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
-import { apiRequest } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse } from '../lib/api';
 import { formatDmyInput, toStorageIso } from '../lib/dateFormat';
 import { FamilyTreeCanvas, type RelativeKind } from '../components/FamilyTreeCanvas';
 import { Avatar, Button, EmptyState, Input, LocationSuggestInput, mergeLocationSuggestions, Modal, Select, Skeleton } from '../components/ui';
@@ -98,13 +98,12 @@ export const FamilyTreePage: React.FC = () => {
 
   const loadTree = async (selectIdAfter?: string) => {
     if (!activeFamily) return;
-    try {
-      const [mRes, bRes] = await Promise.all([
-        apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(
-          `/api/families/${activeFamily.id}/members`
-        ),
-        apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
-      ]);
+    const membersPath = `/api/families/${activeFamily.id}/members`;
+    const branchesPath = `/api/families/${activeFamily.id}/branches`;
+    const applyLoaded = (
+      mRes: { members: FamilyMember[]; relationships: Relationship[] },
+      bRes: { branches: FamilyBranch[] }
+    ) => {
       setMembers(mRes.members);
       setRelationships(mRes.relationships);
       setBranches(bRes.branches);
@@ -123,15 +122,35 @@ export const FamilyTreePage: React.FC = () => {
           return mRes.members[0]?.id || null;
         });
       }
+    };
+
+    const cachedM = getCachedResponse<{ members: FamilyMember[]; relationships: Relationship[] }>(membersPath);
+    const cachedB = getCachedResponse<{ branches: FamilyBranch[] }>(branchesPath);
+    if (cachedM && cachedB && !selectIdAfter) {
+      applyLoaded(cachedM, cachedB);
+      setLoading(false);
+    }
+
+    try {
+      const [mRes, bRes] = await Promise.all([
+        cachedGet<{ members: FamilyMember[]; relationships: Relationship[] }>(membersPath),
+        cachedGet<{ branches: FamilyBranch[] }>(branchesPath),
+      ]);
+      applyLoaded(mRes, bRes);
     } catch (err: any) {
-      notify(err.message, 'error');
+      if (!cachedM) notify(err.message, 'error');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    setLoading(true);
+    if (activeFamily) {
+      const hasCached =
+        getCachedResponse(`/api/families/${activeFamily.id}/members`) &&
+        getCachedResponse(`/api/families/${activeFamily.id}/branches`);
+      if (!hasCached) setLoading(true);
+    }
     loadTree();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFamily?.id]);

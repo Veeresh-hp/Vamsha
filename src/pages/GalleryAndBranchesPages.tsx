@@ -5,7 +5,7 @@ import type { FamilyAlbum, FamilyBranch, FamilyMember, FamilyPhoto, Relationship
 import { findCommonAncestors } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
-import { apiRequest, uploadImage } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse, uploadImage } from '../lib/api';
 import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
 import {
   Avatar,
@@ -63,19 +63,35 @@ export const GalleryPage: React.FC = () => {
 
   const load = async () => {
     if (!activeFamily) return;
-    setLoading(true);
+    const gPath = `/api/families/${activeFamily.id}/gallery`;
+    const mPath = `/api/families/${activeFamily.id}/members`;
+    const bPath = `/api/families/${activeFamily.id}/branches`;
+
+    const cG = getCachedResponse<{ albums: FamilyAlbum[]; photos: FamilyPhoto[] }>(gPath);
+    const cM = getCachedResponse<{ members: FamilyMember[] }>(mPath);
+    const cB = getCachedResponse<{ branches: FamilyBranch[] }>(bPath);
+    if (cG && cM && cB) {
+      setAlbums(cG.albums);
+      setPhotos(cG.photos);
+      setMembers(cM.members);
+      setBranches(cB.branches);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     try {
       const [gRes, mRes, bRes] = await Promise.all([
-        apiRequest<{ albums: FamilyAlbum[]; photos: FamilyPhoto[] }>(`/api/families/${activeFamily.id}/gallery`),
-        apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
-        apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
+        cachedGet<{ albums: FamilyAlbum[]; photos: FamilyPhoto[] }>(gPath),
+        cachedGet<{ members: FamilyMember[] }>(mPath),
+        cachedGet<{ branches: FamilyBranch[] }>(bPath),
       ]);
       setAlbums(gRes.albums);
       setPhotos(gRes.photos);
       setMembers(mRes.members);
       setBranches(bRes.branches);
     } catch (err: any) {
-      notify(err.message, 'error');
+      if (!cG) notify(err.message, 'error');
     } finally {
       setLoading(false);
     }

@@ -13,6 +13,7 @@ import {
   mapMember,
   mapRelationship,
 } from '../utils/mappers.js';
+import { getFamiliesForUser } from '../utils/trustedAccounts.js';
 import { computeGenerations, detectMissingInformation } from '../../shared/relationshipEngine.js';
 
 const router = Router();
@@ -21,29 +22,8 @@ router.use(requireAuth);
 router.get('/', async (req: AuthedRequest, res, next) => {
   try {
     const db = await getDb();
-    const rows = await db.all<Record<string, unknown>>(
-      `SELECT f.*, up.role, up.linked_member_id,
-              lm.photo_url AS linked_member_photo_url,
-              lm.gender AS linked_member_gender,
-              lm.full_name AS linked_member_name
-       FROM families f
-       JOIN user_permissions up ON up.family_id = f.id
-       LEFT JOIN family_members lm ON lm.id = up.linked_member_id
-       WHERE up.user_id = ?
-       ORDER BY f.created_at DESC`,
-      req.user!.id
-    );
-
-    res.json({
-      families: rows.map((r) => ({
-        ...mapFamily(r),
-        role: r.role,
-        linkedMemberId: r.linked_member_id || null,
-        linkedMemberPhotoUrl: (r.linked_member_photo_url as string) || null,
-        linkedMemberGender: (r.linked_member_gender as string) || 'unknown',
-        linkedMemberName: (r.linked_member_name as string) || null,
-      })),
-    });
+    const families = await getFamiliesForUser(db, req.user!.id);
+    res.json({ families });
   } catch (err) {
     next(err);
   }

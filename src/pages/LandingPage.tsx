@@ -94,6 +94,20 @@ export const LandingPage: React.FC = () => {
             </button>
 
             <Link
+              to="/login"
+              className="inline-flex items-center rounded-full px-3.5 py-2 text-sm font-medium text-[#414845] hover:bg-[#F5F4EF] hover:text-[#193D32] transition-colors dark:text-[#C1C8C3]"
+            >
+              {isKn ? 'ಸೈನ್ ಇನ್' : 'Sign In'}
+            </Link>
+
+            <Link
+              to="/signup"
+              className="hidden sm:inline-flex items-center rounded-full border border-[#C1C8C3] px-3.5 py-1.5 text-sm font-medium text-[#193D32] hover:border-[#193D32] transition-colors dark:border-[#2E3A33] dark:text-[#E2F6E1]"
+            >
+              {isKn ? 'ಖಾತೆ ರಚಿಸಿ' : 'Sign Up'}
+            </Link>
+
+            <Link
               to="/dashboard"
               className="inline-flex items-center rounded-full px-4 py-2 text-sm font-medium text-[#193D32] hover:bg-[#E2F6E1]/70 transition-colors dark:text-[#A5B9A5] dark:hover:bg-[#193D32]/40"
             >

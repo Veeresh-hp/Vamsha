@@ -24,7 +24,7 @@ import {
   type AssistantAnswer,
 } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
-import { apiRequest } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse } from '../lib/api';
 import { Avatar, Skeleton } from '../components/ui';
 
 type ExtraTool = 'none' | 'grouped' | 'common' | 'assistant';
@@ -65,40 +65,56 @@ export const RelationshipFinderPage: React.FC = () => {
 
   useEffect(() => {
     if (!activeFamily) return;
-    setLoading(true);
+    const membersPath = `/api/families/${activeFamily.id}/members`;
+    const branchesPath = `/api/families/${activeFamily.id}/branches`;
+
+    const applyRelData = (
+      mRes: { members: FamilyMember[]; relationships: Relationship[] },
+      bRes: { branches: FamilyBranch[] }
+    ) => {
+      setMembers(mRes.members);
+      setRelationships(mRes.relationships);
+      setBranches(bRes.branches);
+
+      const defaultSelf = activeFamily.linkedMemberId || mRes.members[0]?.id || '';
+      const others = mRes.members.filter((m) => m.id !== defaultSelf);
+      const defaultTarget = searchParams.get('target') || others[0]?.id || defaultSelf;
+
+      setPerspectiveId((prev) => (prev && mRes.members.some((m) => m.id === prev) ? prev : defaultSelf));
+      setSelectedTargetId((prev) => (prev && mRes.members.some((m) => m.id === prev) ? prev : defaultTarget));
+      setPersonAId((prev) => (prev && mRes.members.some((m) => m.id === prev) ? prev : others[0]?.id || defaultSelf));
+      setPersonBId((prev) => (prev && mRes.members.some((m) => m.id === prev) ? prev : others[1]?.id || defaultSelf));
+
+      if (others[0] && (others[1] || defaultSelf)) {
+        setTwoPeopleResult(
+          calculateRelationship(
+            others[0].id,
+            others[1]?.id || defaultSelf,
+            mRes.members,
+            mRes.relationships,
+            activeFamily.customKinshipTerms
+          )
+        );
+      }
+    };
+
+    const cachedM = getCachedResponse<{ members: FamilyMember[]; relationships: Relationship[] }>(membersPath);
+    const cachedB = getCachedResponse<{ branches: FamilyBranch[] }>(branchesPath);
+    if (cachedM && cachedB) {
+      applyRelData(cachedM, cachedB);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     Promise.all([
-      apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(
-        `/api/families/${activeFamily.id}/members`
-      ),
-      apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
+      cachedGet<{ members: FamilyMember[]; relationships: Relationship[] }>(membersPath),
+      cachedGet<{ branches: FamilyBranch[] }>(branchesPath),
     ])
-      .then(([mRes, bRes]) => {
-        setMembers(mRes.members);
-        setRelationships(mRes.relationships);
-        setBranches(bRes.branches);
-
-        const defaultSelf = activeFamily.linkedMemberId || mRes.members[0]?.id || '';
-        const others = mRes.members.filter((m) => m.id !== defaultSelf);
-        const defaultTarget = searchParams.get('target') || others[0]?.id || defaultSelf;
-
-        setPerspectiveId(defaultSelf);
-        setSelectedTargetId(defaultTarget);
-        setPersonAId(others[0]?.id || defaultSelf);
-        setPersonBId(others[1]?.id || defaultSelf);
-
-        if (others[0] && (others[1] || defaultSelf)) {
-          setTwoPeopleResult(
-            calculateRelationship(
-              others[0].id,
-              others[1]?.id || defaultSelf,
-              mRes.members,
-              mRes.relationships,
-              activeFamily.customKinshipTerms
-            )
-          );
-        }
+      .then(([mRes, bRes]) => applyRelData(mRes, bRes))
+      .catch((err) => {
+        if (!cachedM) notify(err.message, 'error');
       })
-      .catch((err) => notify(err.message, 'error'))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFamily?.id]);

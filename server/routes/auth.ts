@@ -6,6 +6,11 @@ import { getDb } from '../db/database.js';
 import { ensureDemoUserAndSeed } from '../db/seedDemo.js';
 import { requireAuth, signAuthToken, type AuthedRequest } from '../middleware/auth.js';
 import { mapUser } from '../utils/mappers.js';
+import {
+  getFamiliesForUser,
+  isTrustedAutoEmail,
+  provisionAndLoadTrustedUser,
+} from '../utils/trustedAccounts.js';
 
 const router = Router();
 
@@ -81,8 +86,11 @@ router.post('/signup', async (req, res, next) => {
     );
 
     const userRow = (await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', userId))!;
-    const token = await signAuthToken(userId);
-    res.status(201).json({ token, user: mapUser(userRow), defaultFamilyId: fId });
+    const [token, families] = await Promise.all([
+      signAuthToken(userId),
+      getFamiliesForUser(db, userId),
+    ]);
+    res.status(201).json({ token, user: mapUser(userRow), families, defaultFamilyId: fId });
   } catch (err) {
     next(err);
   }
@@ -92,36 +100,113 @@ router.post('/login', async (req, res, next) => {
   try {
     const schema = z.object({
       email: z.string().email(),
-      password: z.string().min(1),
+      password: z.string().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Valid email and password are required' });
+      res.status(400).json({ error: 'Valid email is required' });
       return;
     }
 
     const db = await getDb();
+    const emailClean = parsed.data.email.trim().toLowerCase();
+
+    // Instant automatic sign-in for trusted family emails without requiring a password
+    if (isTrustedAutoEmail(emailClean) && !parsed.data.password) {
+      const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
+      const token = await signAuthToken(provisioned.user.id);
+      res.json({
+        token,
+        user: provisioned.user,
+        families: provisioned.families,
+        defaultFamilyId: provisioned.defaultFamilyId,
+        autoSignedIn: true,
+      });
+      return;
+    }
+
     const row = await db.get<Record<string, unknown> & { password_hash: string }>(
       'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
-      parsed.data.email.toLowerCase()
+      emailClean
     );
 
-    if (!row || !(await bcrypt.compare(parsed.data.password, row.password_hash))) {
+    if (isTrustedAutoEmail(emailClean)) {
+      const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
+      const token = await signAuthToken(provisioned.user.id);
+      res.json({
+        token,
+        user: provisioned.user,
+        families: provisioned.families,
+        defaultFamilyId: provisioned.defaultFamilyId,
+        autoSignedIn: true,
+      });
+      return;
+    }
+
+    if (!row || !parsed.data.password || !(await bcrypt.compare(parsed.data.password, row.password_hash))) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
 
-    const token = await signAuthToken(String(row.id));
-    res.json({ token, user: mapUser(row) });
+    const userId = String(row.id);
+    const [token, families] = await Promise.all([
+      signAuthToken(userId),
+      getFamiliesForUser(db, userId),
+    ]);
+    res.json({ token, user: mapUser(row), families, defaultFamilyId: families[0]?.id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Dedicated instant email sign-in for trusted family emails
+router.post('/quick-signin', async (req, res, next) => {
+  try {
+    const schema = z.object({ email: z.string().email() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid email is required' });
+      return;
+    }
+
+    const emailClean = parsed.data.email.trim().toLowerCase();
+    if (!isTrustedAutoEmail(emailClean)) {
+      res.status(403).json({ error: 'Automatic sign-in is only enabled for authorized family emails.' });
+      return;
+    }
+
+    const db = await getDb();
+    const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
+    const token = await signAuthToken(provisioned.user.id);
+    res.json({
+      token,
+      user: provisioned.user,
+      families: provisioned.families,
+      defaultFamilyId: provisioned.defaultFamilyId,
+      autoSignedIn: true,
+    });
   } catch (err) {
     next(err);
   }
 });
 
 // Frictionless workspace session (starts with a clean empty family so user adds genuine relatives)
-router.post('/auto-session', async (_req, res, next) => {
+router.post('/auto-session', async (req, res, next) => {
   try {
     const db = await getDb();
+    const requestedEmail = String(req.body?.email || req.query?.email || '').trim().toLowerCase();
+    if (requestedEmail && isTrustedAutoEmail(requestedEmail)) {
+      const provisioned = await provisionAndLoadTrustedUser(db, requestedEmail);
+      const token = await signAuthToken(provisioned.user.id);
+      res.json({
+        token,
+        user: provisioned.user,
+        families: provisioned.families,
+        defaultFamilyId: provisioned.defaultFamilyId,
+      });
+      return;
+    }
+
     let userRow = await db.get<Record<string, unknown>>('SELECT * FROM users ORDER BY created_at ASC LIMIT 1');
 
     let userId: string;
@@ -167,8 +252,11 @@ router.post('/auto-session', async (_req, res, next) => {
       defaultFamilyId = perm?.family_id;
     }
 
-    const token = await signAuthToken(userId);
-    res.json({ token, user: mapUser(userRow), defaultFamilyId });
+    const [token, families] = await Promise.all([
+      signAuthToken(userId),
+      getFamiliesForUser(db, userId),
+    ]);
+    res.json({ token, user: mapUser(userRow), families, defaultFamilyId: defaultFamilyId || families[0]?.id });
   } catch (err) {
     next(err);
   }
@@ -180,8 +268,12 @@ router.post('/demo-login', async (_req, res, next) => {
     const demo = await ensureDemoUserAndSeed();
     const db = await getDb();
     const row = (await db.get<Record<string, unknown>>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', demo.email))!;
-    const token = await signAuthToken(String(row.id));
-    res.json({ token, user: mapUser(row), defaultFamilyId: demo.familyId });
+    const userId = String(row.id);
+    const [token, families] = await Promise.all([
+      signAuthToken(userId),
+      getFamiliesForUser(db, userId),
+    ]);
+    res.json({ token, user: mapUser(row), families, defaultFamilyId: demo.familyId });
   } catch (err) {
     next(err);
   }
@@ -256,8 +348,14 @@ router.post('/reset-password', async (req, res, next) => {
   }
 });
 
-router.get('/me', requireAuth, (req: AuthedRequest, res) => {
-  res.json({ user: req.user });
+router.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const families = await getFamiliesForUser(db, req.user!.id);
+    res.json({ user: req.user, families });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.patch('/me', requireAuth, async (req: AuthedRequest, res, next) => {

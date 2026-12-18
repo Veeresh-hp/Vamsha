@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext';
 import { AppLayout } from './components/AppLayout';
 import { LandingPage } from './pages/LandingPage';
+import { LoginPage, SignUpPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
 import { FamilyTreePage } from './pages/FamilyTreePage';
 import { RelationshipFinderPage } from './pages/RelationshipFinderPage';
@@ -36,8 +37,8 @@ export const App: React.FC = () => {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<LandingPage />} />
-          <Route path="/login" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/signup" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignUpPage />} />
           <Route path="/share/:token" element={<SharedTreePage />} />
           <Route path="/invite/:token" element={<AcceptInvitePage />} />
 

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Cake, CalendarHeart, Clock, Edit3, Heart, MapPin, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { EventType, FamilyEvent, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
-import { apiRequest, uploadImage } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse, uploadImage } from '../lib/api';
 import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
 import {
   Avatar,
@@ -42,16 +42,26 @@ export const TimelinePage: React.FC = () => {
 
   const load = async () => {
     if (!activeFamily) return;
-    setLoading(true);
+    const ePath = `/api/families/${activeFamily.id}/events`;
+    const mPath = `/api/families/${activeFamily.id}/members`;
+    const cE = getCachedResponse<{ events: FamilyEvent[] }>(ePath);
+    const cM = getCachedResponse<{ members: FamilyMember[] }>(mPath);
+    if (cE && cM) {
+      setEvents(cE.events);
+      setMembers(cM.members);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const [eRes, mRes] = await Promise.all([
-        apiRequest<{ events: FamilyEvent[] }>(`/api/families/${activeFamily.id}/events`),
-        apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
+        cachedGet<{ events: FamilyEvent[] }>(ePath),
+        cachedGet<{ members: FamilyMember[] }>(mPath),
       ]);
       setEvents(eRes.events);
       setMembers(mRes.members);
     } catch (err: any) {
-      notify(err.message, 'error');
+      if (!cE) notify(err.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -443,17 +453,30 @@ export const EventsRemindersPage: React.FC = () => {
 
   useEffect(() => {
     if (!activeFamily) return;
-    setLoading(true);
+    const mPath = `/api/families/${activeFamily.id}/members`;
+    const ePath = `/api/families/${activeFamily.id}/events`;
+    const cM = getCachedResponse<{ members: FamilyMember[]; relationships: Relationship[] }>(mPath);
+    const cE = getCachedResponse<{ events: FamilyEvent[] }>(ePath);
+    if (cM && cE) {
+      setMembers(cM.members);
+      setRelationships(cM.relationships);
+      setEvents(cE.events);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     Promise.all([
-      apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(`/api/families/${activeFamily.id}/members`),
-      apiRequest<{ events: FamilyEvent[] }>(`/api/families/${activeFamily.id}/events`),
+      cachedGet<{ members: FamilyMember[]; relationships: Relationship[] }>(mPath),
+      cachedGet<{ events: FamilyEvent[] }>(ePath),
     ])
       .then(([mRes, eRes]) => {
         setMembers(mRes.members);
         setRelationships(mRes.relationships);
         setEvents(eRes.events);
       })
-      .catch((err) => notify(err.message, 'error'))
+      .catch((err) => {
+        if (!cM) notify(err.message, 'error');
+      })
       .finally(() => setLoading(false));
   }, [activeFamily, notify]);
 

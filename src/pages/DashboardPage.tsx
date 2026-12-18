@@ -14,7 +14,7 @@ import {
 import type { ActivityLog, FamilyMember, Relationship } from '../../shared/types';
 import { calculateRelationship, computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
-import { apiRequest } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse } from '../lib/api';
 import { Avatar, Skeleton } from '../components/ui';
 
 interface DashboardData {
@@ -83,10 +83,19 @@ export const DashboardPage: React.FC = () => {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    apiRequest<DashboardData>(`/api/families/${activeFamily.id}/dashboard`)
+    const dashPath = `/api/families/${activeFamily.id}/dashboard`;
+    const cached = getCachedResponse<DashboardData>(dashPath);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    cachedGet<DashboardData>(dashPath)
       .then(setData)
-      .catch((err) => notify(err.message, 'error'))
+      .catch((err) => {
+        if (!cached) notify(err.message, 'error');
+      })
       .finally(() => setLoading(false));
   }, [activeFamily, notify]);
 

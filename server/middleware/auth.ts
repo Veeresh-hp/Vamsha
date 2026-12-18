@@ -1,8 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { SignJWT, jwtVerify } from 'jose';
+import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/database.js';
 import type { FamilyRole, User } from '../../shared/types.js';
 import { mapUser } from '../utils/mappers.js';
+import { isSuperAdminEmail } from '../utils/trustedAccounts.js';
 
 const JWT_SECRET = new TextEncoder().encode(
   process.env.JWT_SECRET || 'vamsha-dev-secret-change-in-production-min-32-chars'
@@ -77,11 +79,32 @@ export function requireFamilyRole(minRole: FamilyRole) {
       }
 
       const db = await getDb();
-      const perm = await db.get<{ role: FamilyRole; linked_member_id: string | null }>(
+      let perm = await db.get<{ role: FamilyRole; linked_member_id: string | null }>(
         'SELECT role, linked_member_id FROM user_permissions WHERE family_id = ? AND user_id = ?',
         familyId,
         req.user.id
       );
+
+      // Ensure primary admin (veereshhp2004@gmail.com) can operate all major edits seamlessly
+      if (isSuperAdminEmail(req.user.email)) {
+        if (!perm) {
+          await db.run(
+            `INSERT INTO user_permissions (id, family_id, user_id, role, linked_member_id)
+             VALUES (?, ?, ?, 'owner', NULL)`,
+            uuid(),
+            familyId,
+            req.user.id
+          );
+          perm = { role: 'owner', linked_member_id: null };
+        } else if (perm.role !== 'owner') {
+          await db.run(
+            "UPDATE user_permissions SET role = 'owner' WHERE family_id = ? AND user_id = ?",
+            familyId,
+            req.user.id
+          );
+          perm = { ...perm, role: 'owner' };
+        }
+      }
 
       if (!perm) {
         res.status(403).json({ error: 'You do not have access to this family tree' });

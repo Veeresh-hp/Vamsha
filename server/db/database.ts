@@ -97,8 +97,13 @@ export async function getDb(): Promise<DbAdapter> {
           ? undefined
           : { rejectUnauthorized: false },
         max: 5,
+        connectionTimeoutMillis: 8000,
+        idleTimeoutMillis: 30000,
       });
-      await pool.query(PG_SCHEMA_SQL);
+      const probe = await pool.query("SELECT to_regclass('public.uploaded_files') AS tbl");
+      if (!probe.rows[0]?.tbl) {
+        await pool.query(PG_SCHEMA_SQL);
+      }
       return wrapPostgres(pool);
     }
 

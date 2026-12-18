@@ -42,7 +42,7 @@ import type {
 import { computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
-import { apiRequest, getStoredToken } from '../lib/api';
+import { apiRequest, cachedGet, getCachedResponse, getStoredToken } from '../lib/api';
 import {
   Avatar,
   Badge,
@@ -67,11 +67,25 @@ export const HeritageReportPage: React.FC = () => {
 
   useEffect(() => {
     if (!activeFamily) return;
-    setLoading(true);
+    const mPath = `/api/families/${activeFamily.id}/members`;
+    const bPath = `/api/families/${activeFamily.id}/branches`;
+    const ePath = `/api/families/${activeFamily.id}/events`;
+    const cM = getCachedResponse<{ members: FamilyMember[]; relationships: Relationship[] }>(mPath);
+    const cB = getCachedResponse<{ branches: FamilyBranch[] }>(bPath);
+    const cE = getCachedResponse<{ events: FamilyEvent[] }>(ePath);
+    if (cM && cB && cE) {
+      setMembers(cM.members);
+      setRelationships(cM.relationships);
+      setBranches(cB.branches);
+      setEvents(cE.events);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     Promise.all([
-      apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(`/api/families/${activeFamily.id}/members`),
-      apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
-      apiRequest<{ events: FamilyEvent[] }>(`/api/families/${activeFamily.id}/events`),
+      cachedGet<{ members: FamilyMember[]; relationships: Relationship[] }>(mPath),
+      cachedGet<{ branches: FamilyBranch[] }>(bPath),
+      cachedGet<{ events: FamilyEvent[] }>(ePath),
     ])
       .then(([mRes, bRes, eRes]) => {
         setMembers(mRes.members);

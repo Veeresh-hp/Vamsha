@@ -1,23 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   FileText,
   Languages,
+  LogIn,
+  LogOut,
   Menu,
   Moon,
   Network,
   Settings,
   ShieldCheck,
   Sun,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './ui';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, families, activeFamily, setActiveFamilyId, lang, setLang, theme, toggleTheme } = useApp();
+  const { user, families, activeFamily, setActiveFamilyId, lang, setLang, theme, toggleTheme, logout } = useApp();
   const isKn = lang === 'kn';
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
@@ -160,7 +164,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                     })}
                   </div>
 
-                  <div className="mt-2 border-t border-[#C1C8C3]/50 pt-2 dark:border-[#2A352E]">
+                  <div className="mt-2 border-t border-[#C1C8C3]/50 pt-2 space-y-0.5 dark:border-[#2A352E]">
                     <button
                       type="button"
                       onClick={toggleTheme}
@@ -176,6 +180,36 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                         </>
                       )}
                     </button>
+                    <Link
+                      to="/login"
+                      onClick={() => setToolsMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#252923] hover:bg-[#E2F6E1]/70 dark:text-[#F5F4EF] dark:hover:bg-[#193D32]/50"
+                    >
+                      <LogIn className="h-3.5 w-3.5 text-[#193D32] dark:text-[#A5B9A5]" />
+                      Switch Account / Sign In
+                    </Link>
+                    <Link
+                      to="/signup"
+                      onClick={() => setToolsMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#252923] hover:bg-[#E2F6E1]/70 dark:text-[#F5F4EF] dark:hover:bg-[#193D32]/50"
+                    >
+                      <UserPlus className="h-3.5 w-3.5 text-[#193D32] dark:text-[#A5B9A5]" />
+                      Create New Account
+                    </Link>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          logout();
+                          navigate('/login');
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer dark:hover:bg-rose-950/30"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sign Out ({user.email})
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

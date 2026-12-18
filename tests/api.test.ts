@@ -149,4 +149,28 @@ describe('Vamsha Backend API Integration', () => {
     expect(dash.data.stats.totalGenerations).toBe(5);
     expect(dash.data.stats.totalMembers).toBeGreaterThan(20);
   });
+
+  it('supports instant passwordless auto-signin for trusted family emails and grants veereshhp2004 admin role', async () => {
+    const adminLogin = await req('/api/auth/quick-signin', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'veereshhp2004@gmail.com' }),
+    });
+    expect(adminLogin.status).toBe(200);
+    expect(adminLogin.data.token).toBeTruthy();
+    expect(adminLogin.data.families.length).toBeGreaterThan(0);
+    expect(adminLogin.data.families[0].role).toBe('owner');
+
+    const supLogin = await req('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'suprithahp04@gmail.com' }),
+    });
+    expect(supLogin.status).toBe(200);
+    expect(supLogin.data.autoSignedIn).toBe(true);
+
+    const blocked = await req('/api/auth/quick-signin', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'random-stranger@example.com' }),
+    });
+    expect(blocked.status).toBe(403);
+  });
 });

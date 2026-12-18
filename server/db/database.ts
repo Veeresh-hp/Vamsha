@@ -89,35 +89,40 @@ export async function getDb(): Promise<DbAdapter> {
   if (adapterPromise) return adapterPromise;
 
   adapterPromise = (async () => {
-    const databaseUrl = process.env.DATABASE_URL?.trim();
-    if (databaseUrl && process.env.VITEST !== 'true') {
-      const pool = new Pool({
-        connectionString: databaseUrl,
-        ssl: databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1')
-          ? undefined
-          : { rejectUnauthorized: false },
-        max: 5,
-        connectionTimeoutMillis: 8000,
-        idleTimeoutMillis: 30000,
-      });
-      const probe = await pool.query("SELECT to_regclass('public.uploaded_files') AS tbl");
-      if (!probe.rows[0]?.tbl) {
-        await pool.query(PG_SCHEMA_SQL);
+    try {
+      const databaseUrl = process.env.DATABASE_URL?.trim();
+      if (databaseUrl && process.env.VITEST !== 'true') {
+        const pool = new Pool({
+          connectionString: databaseUrl,
+          ssl: databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1')
+            ? undefined
+            : { rejectUnauthorized: false },
+          max: 5,
+          connectionTimeoutMillis: 8000,
+          idleTimeoutMillis: 30000,
+        });
+        const probe = await pool.query("SELECT to_regclass('public.uploaded_files') AS tbl");
+        if (!probe.rows[0]?.tbl) {
+          await pool.query(PG_SCHEMA_SQL);
+        }
+        return wrapPostgres(pool);
       }
-      return wrapPostgres(pool);
-    }
 
-    const dbPath = getDbPath();
-    if (dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    }
-    fs.mkdirSync(getUploadDir(), { recursive: true });
+      const dbPath = getDbPath();
+      if (dbPath !== ':memory:') {
+        fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      }
+      fs.mkdirSync(getUploadDir(), { recursive: true });
 
-    const db = new DatabaseSync(dbPath);
-    db.exec('PRAGMA foreign_keys = ON;');
-    db.exec('PRAGMA journal_mode = WAL;');
-    runMigrations(db);
-    return wrapSqlite(db);
+      const db = new DatabaseSync(dbPath);
+      db.exec('PRAGMA foreign_keys = ON;');
+      db.exec('PRAGMA journal_mode = WAL;');
+      runMigrations(db);
+      return wrapSqlite(db);
+    } catch (err) {
+      adapterPromise = null;
+      throw err;
+    }
   })();
 
   return adapterPromise;

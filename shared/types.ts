@@ -36,6 +36,7 @@ export interface CustomKinshipTerms {
   motherInLaw?: string;
   sonInLaw?: string;
   daughterInLaw?: string;
+  requireApproval?: string;
 }
 
 export interface User {
@@ -168,6 +169,18 @@ export interface FamilyPhoto {
   generation?: number | null;
   taggedMemberIds: string[];
   uploadedBy?: string | null;
+  createdAt: string;
+}
+
+export interface VoiceStory {
+  id: string;
+  familyId: string;
+  memberId: string;
+  title: string;
+  language: Language;
+  audioUrl: string;
+  durationSeconds?: number | null;
+  recordedBy?: string | null;
   createdAt: string;
 }
 

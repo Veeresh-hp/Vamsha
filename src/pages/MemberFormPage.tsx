@@ -64,6 +64,9 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
     const childParam = searchParams.get('fatherOrMotherOf');
     return childParam ? [childParam] : [];
   });
+  const [submitForApproval, setSubmitForApproval] = useState(
+    () => activeFamily?.customKinshipTerms?.requireApproval === 'true'
+  );
 
   useEffect(() => {
     if (!activeFamily) return;
@@ -248,18 +251,26 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
         marriageDate: toStorageIso(marriageDate),
         siblingIds,
         childIds,
+        submitForApproval: activeFamily.role === 'editor' ? submitForApproval : false,
       };
 
       if (mode === 'add') {
-        const res = await apiRequest<{ member: FamilyMember }>(`/api/families/${activeFamily.id}/members`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+        const res = await apiRequest<{ member: FamilyMember; pendingApproval?: boolean }>(
+          `/api/families/${activeFamily.id}/members`,
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }
+        );
         if (!activeFamily.linkedMemberId) {
           await refreshFamilies(activeFamily.id);
         }
-        notify(`${res.member.fullName} added to your lineage`);
-        navigate(`/members/${res.member.id}`);
+        notify(
+          res.pendingApproval
+            ? `${res.member.fullName} submitted for Admin approval`
+            : `${res.member.fullName} added to your lineage`
+        );
+        navigate(res.pendingApproval ? '/tree' : `/members/${res.member.id}`);
       } else if (memberId) {
         await apiRequest(`/api/families/${activeFamily.id}/members/${memberId}`, {
           method: 'PATCH',
@@ -593,6 +604,17 @@ export const MemberFormPage: React.FC<{ mode: 'add' | 'edit' }> = ({ mode }) => 
               />
             </div>
             <Textarea label={t.memberForm.notes} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            {mode === 'add' && activeFamily?.role === 'editor' && (
+              <label className="flex items-center gap-2.5 rounded-2xl border border-[#C4A46A]/50 bg-[#FFEFD7]/60 px-4 py-3 text-xs font-medium text-[#412D00] cursor-pointer dark:bg-[#2A2215] dark:text-[#FFEFD7]">
+                <input
+                  type="checkbox"
+                  checked={submitForApproval}
+                  onChange={(e) => setSubmitForApproval(e.target.checked)}
+                  className="accent-[#193D32]"
+                />
+                <span>Submit for Admin approval before publishing to the live tree</span>
+              </label>
+            )}
           </div>
         </div>
 

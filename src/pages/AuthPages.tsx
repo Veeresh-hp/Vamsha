@@ -1,10 +1,81 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Network, Sparkles } from 'lucide-react';
 import { useApp, type FamilySummary } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import type { User } from '../../shared/types';
 import { Button, Input, LocationSuggestInput, Select } from '../components/ui';
+
+const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+
+const GoogleSignInButton: React.FC<{ onSuccess: () => void }> = ({ onSuccess }) => {
+  const { loginWithToken, notify } = useApp();
+  const btnRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID || !btnRef.current) return;
+
+    const initGsi = () => {
+      const g = (window as any).google;
+      if (!g?.accounts?.id || !btnRef.current) return;
+      g.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: async (resp: { credential?: string }) => {
+          if (!resp.credential) return;
+          try {
+            const res = await apiRequest<{
+              token: string;
+              user: User;
+              families?: FamilySummary[];
+              defaultFamilyId?: string;
+            }>('/api/auth/google', {
+              method: 'POST',
+              body: JSON.stringify({ credential: resp.credential }),
+            });
+            localStorage.setItem('vamsha_last_email', res.user.email);
+            await loginWithToken(res.token, res.user, res.defaultFamilyId, res.families);
+            notify(`Signed in with Google (${res.user.email})`);
+            onSuccess();
+          } catch (err: any) {
+            notify(err.message, 'error');
+          }
+        },
+      });
+      g.accounts.id.renderButton(btnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 340,
+        shape: 'pill',
+        text: 'continue_with',
+      });
+    };
+
+    if ((window as any).google?.accounts?.id) {
+      initGsi();
+      return;
+    }
+
+    const scriptId = 'vamsha-gsi-client';
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement('script');
+      script.id = scriptId;
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener('load', initGsi);
+    return () => script?.removeEventListener('load', initGsi);
+  }, [loginWithToken, notify, onSuccess]);
+
+  if (!GOOGLE_CLIENT_ID) return null;
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <div ref={btnRef} className="min-h-[42px] flex items-center justify-center" />
+    </div>
+  );
+};
 
 export const LoginPage: React.FC = () => {
   const { loginWithToken, notify } = useApp();
@@ -222,6 +293,8 @@ export const LoginPage: React.FC = () => {
           <Sparkles className="h-4 w-4" /> Explore Sample 4-Gen Demo Tree
         </Button>
 
+        <GoogleSignInButton onSuccess={() => navigate(redirect)} />
+
         <p className="text-center text-xs text-[#414845] dark:text-[#A5B9A5]">
           Creating a new family tree?{' '}
           <Link to="/signup" className="font-semibold text-[#193D32] hover:underline dark:text-[#E2F6E1]">
@@ -349,6 +422,8 @@ export const SignUpPage: React.FC = () => {
             Create My Family Tree
           </Button>
         </form>
+
+        <GoogleSignInButton onSuccess={() => navigate('/dashboard')} />
 
         <p className="text-center text-xs text-[#414845] dark:text-[#A5B9A5]">
           Already have an account?{' '}

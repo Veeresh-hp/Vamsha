@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -6,15 +6,19 @@ import {
   Edit3,
   Image as ImageIcon,
   Link2,
+  Mic,
   MoreHorizontal,
   Network,
   Plus,
   Share2,
   Sparkles,
+  Square,
   Trash2,
+  Upload,
   UserPlus,
+  Volume2,
 } from 'lucide-react';
-import type { FamilyBranch, FamilyMember, FamilyPhoto, RelationshipResult } from '../../shared/types';
+import type { FamilyBranch, FamilyMember, FamilyPhoto, RelationshipResult, VoiceStory } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, uploadImage } from '../lib/api';
@@ -42,7 +46,19 @@ export const MemberProfilePage: React.FC = () => {
   const [allMembers, setAllMembers] = useState<FamilyMember[]>([]);
   const [branches, setBranches] = useState<FamilyBranch[]>([]);
   const [taggedPhotos, setTaggedPhotos] = useState<FamilyPhoto[]>([]);
+  const [voiceStories, setVoiceStories] = useState<VoiceStory[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedPreviewUrl, setRecordedPreviewUrl] = useState<string>('');
+  const [storyTitle, setStoryTitle] = useState('');
+  const [storyLang, setStoryLang] = useState<'en' | 'kn'>('en');
+  const [savingStory, setSavingStory] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const timerRef = useRef<number | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -59,16 +75,18 @@ export const MemberProfilePage: React.FC = () => {
     if (!activeFamily || !memberId) return;
     setLoading(true);
     try {
-      const [detail, list, brRes, phRes] = await Promise.all([
+      const [detail, list, brRes, phRes, vsRes] = await Promise.all([
         apiRequest<MemberDetailResponse>(`/api/families/${activeFamily.id}/members/${memberId}`),
         apiRequest<{ members: FamilyMember[] }>(`/api/families/${activeFamily.id}/members`),
         apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
         apiRequest<{ photos: FamilyPhoto[] }>(`/api/families/${activeFamily.id}/photos`),
+        apiRequest<{ stories: VoiceStory[] }>(`/api/families/${activeFamily.id}/members/${memberId}/voice-stories`),
       ]);
       setData(detail);
       setAllMembers(list.members.filter((m) => m.id !== memberId));
       setBranches(brRes.branches);
       setTaggedPhotos(phRes.photos.filter((p) => (p.taggedMemberIds || []).includes(memberId)));
+      setVoiceStories(vsRes.stories || []);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
@@ -165,6 +183,118 @@ export const MemberProfilePage: React.FC = () => {
   const handleShareProfile = () => {
     navigator.clipboard?.writeText(window.location.href);
     notify('Profile link copied!');
+  };
+
+  const startVoiceRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      notify('Voice recording is not supported in this browser. Try uploading an audio file.', 'error');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        setRecordedBlob(blob);
+        setRecordedPreviewUrl(URL.createObjectURL(blob));
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      rec.start();
+      recorderRef.current = rec;
+      setRecordedBlob(null);
+      setRecordedPreviewUrl('');
+      setRecordSeconds(0);
+      setRecording(true);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      notify('Microphone access permission denied.', 'error');
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    recorderRef.current?.stop();
+    setRecording(false);
+  };
+
+  const saveRecordedStory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFamily || !memberId || !recordedBlob || savingStory) return;
+    setSavingStory(true);
+    try {
+      const ext = recordedBlob.type.includes('mp4') ? 'm4a' : 'webm';
+      const audioFile = new File([recordedBlob], `voice-story-${Date.now()}.${ext}`, {
+        type: recordedBlob.type || 'audio/webm',
+      });
+      const audioUrl = await uploadImage(activeFamily.id, audioFile);
+      const res = await apiRequest<{ story: VoiceStory }>(
+        `/api/families/${activeFamily.id}/members/${memberId}/voice-stories`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: storyTitle.trim() || `${data?.member.fullName.split(' ')[0]}'s Memory`,
+            language: storyLang,
+            audioUrl,
+            durationSeconds: recordSeconds || null,
+          }),
+        }
+      );
+      setVoiceStories((prev) => [res.story, ...prev]);
+      setRecordedBlob(null);
+      setRecordedPreviewUrl('');
+      setStoryTitle('');
+      setRecordSeconds(0);
+      notify('Voice story preserved!');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setSavingStory(false);
+    }
+  };
+
+  const handleAudioFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeFamily || !memberId) return;
+    setSavingStory(true);
+    try {
+      const audioUrl = await uploadImage(activeFamily.id, file);
+      const baseTitle = file.name.replace(/\.[^/.]+$/, '');
+      const res = await apiRequest<{ story: VoiceStory }>(
+        `/api/families/${activeFamily.id}/members/${memberId}/voice-stories`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: storyTitle.trim() || baseTitle || 'Family Audio Memory',
+            language: storyLang,
+            audioUrl,
+          }),
+        }
+      );
+      setVoiceStories((prev) => [res.story, ...prev]);
+      setStoryTitle('');
+      notify('Audio story uploaded!');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setSavingStory(false);
+    }
+  };
+
+  const deleteVoiceStory = async (storyId: string) => {
+    if (!activeFamily) return;
+    await apiRequest(`/api/families/${activeFamily.id}/voice-stories/${storyId}`, { method: 'DELETE' });
+    setVoiceStories((prev) => prev.filter((s) => s.id !== storyId));
+    notify('Voice story removed');
   };
 
   if (loading || !data) {
@@ -635,6 +765,116 @@ export const MemberProfilePage: React.FC = () => {
                 </Link>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Voice Stories & Oral History Section */}
+      <div className="rounded-3xl border border-[#C1C8C3]/60 bg-white p-6 space-y-4 dark:border-[#2A352E] dark:bg-[#171E1A]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-editorial text-2xl font-semibold text-[#252923] dark:text-white flex items-center gap-2">
+              <Volume2 className="h-5 w-5 text-[#193D32] dark:text-[#A5B9A5]" />
+              {isKn ? 'ಧ್ವನಿ ಕಥೆಗಳು ಮತ್ತು ನೆನಪುಗಳು' : 'Voice Stories & Oral History'}
+            </h2>
+            <p className="text-xs text-[#414845] dark:text-[#A5B9A5]">
+              Record or upload voice notes preserving elders’ stories, blessings, and family history in English or ಕನ್ನಡ.
+            </p>
+          </div>
+          {activeFamily?.role !== 'viewer' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {!recording ? (
+                <Button type="button" size="sm" onClick={startVoiceRecording}>
+                  <Mic className="h-3.5 w-3.5" /> Record Voice Note
+                </Button>
+              ) : (
+                <Button type="button" size="sm" variant="danger" onClick={stopVoiceRecording}>
+                  <Square className="h-3.5 w-3.5" /> Stop ({Math.floor(recordSeconds / 60)}:
+                  {String(recordSeconds % 60).padStart(2, '0')})
+                </Button>
+              )}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C1C8C3] bg-[#F8F7F2] px-3.5 py-1.5 text-xs font-semibold text-[#252923] hover:border-[#193D32] dark:border-[#2E3A33] dark:bg-[#1E2722] dark:text-white">
+                <Upload className="h-3.5 w-3.5 text-[#193D32]" />
+                Upload Audio
+                <input type="file" accept="audio/*" onChange={handleAudioFileUpload} className="hidden" />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {recordedPreviewUrl && (
+          <form
+            onSubmit={saveRecordedStory}
+            className="rounded-2xl border border-[#C4A46A]/60 bg-[#FFEFD7]/50 p-4 space-y-3 dark:bg-[#2A2215]"
+          >
+            <audio controls src={recordedPreviewUrl} className="w-full h-9" />
+            <div className="grid gap-2.5 sm:grid-cols-3 items-end">
+              <input
+                type="text"
+                value={storyTitle}
+                onChange={(e) => setStoryTitle(e.target.value)}
+                placeholder="Story title (e.g. Childhood in Davangere)"
+                className="sm:col-span-2 rounded-xl border border-[#C1C8C3] bg-white px-3 py-2 text-xs text-[#252923] focus:border-[#193D32] focus:outline-none dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-white"
+              />
+              <select
+                value={storyLang}
+                onChange={(e) => setStoryLang(e.target.value as 'en' | 'kn')}
+                className="rounded-xl border border-[#C1C8C3] bg-white px-3 py-2 text-xs font-medium dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-white"
+              >
+                <option value="en">English</option>
+                <option value="kn">ಕನ್ನಡ (Kannada)</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setRecordedBlob(null);
+                  setRecordedPreviewUrl('');
+                }}
+              >
+                Discard
+              </Button>
+              <Button type="submit" size="sm" loading={savingStory}>
+                Save Voice Story
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {voiceStories.length === 0 ? (
+          <p className="text-xs text-[#717975] py-2">No voice stories recorded yet for {member.fullName}.</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {voiceStories.map((s) => (
+              <div
+                key={s.id}
+                className="rounded-2xl border border-[#C1C8C3]/60 bg-[#F5F4EF] p-3.5 space-y-2 dark:border-[#2E3A33] dark:bg-[#1E2722]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#252923] dark:text-white truncate">{s.title}</div>
+                    <div className="text-[11px] text-[#717975]">
+                      {s.language === 'kn' ? 'ಕನ್ನಡ' : 'English'}
+                      {s.durationSeconds ? ` • ${s.durationSeconds}s` : ''}
+                    </div>
+                  </div>
+                  {activeFamily?.role !== 'viewer' && (
+                    <button
+                      type="button"
+                      onClick={() => deleteVoiceStory(s.id)}
+                      className="rounded-full p-1.5 text-[#717975] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      title="Delete voice story"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <audio controls src={s.audioUrl} className="w-full h-9" />
+              </div>
+            ))}
           </div>
         )}
       </div>

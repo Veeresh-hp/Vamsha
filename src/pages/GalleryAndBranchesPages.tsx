@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, cachedGet, getCachedResponse, uploadImage } from '../lib/api';
 import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
+import { optimizeMediaUrl } from '../lib/media';
 import {
   Avatar,
   Badge,
@@ -408,8 +409,9 @@ export const GalleryPage: React.FC = () => {
               >
                 <div className="relative aspect-[16/10] overflow-hidden bg-[#EFEEE9] dark:bg-[#1E2722]">
                   <img
-                    src={p.photoUrl}
+                    src={optimizeMediaUrl(p.photoUrl) || p.photoUrl}
                     alt={p.title}
+                    loading="lazy"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                   {activeFamily?.role !== 'viewer' && (

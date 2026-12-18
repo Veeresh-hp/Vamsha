@@ -56,6 +56,7 @@ const DEFAULT_KINSHIP_KN: Required<CustomKinshipTerms> = {
   motherInLaw: 'ಅತ್ತೆ',
   sonInLaw: 'ಅಳಿಯ',
   daughterInLaw: 'ಸೊಸೆ',
+  requireApproval: 'false',
 };
 
 export function resolveKinshipTerms(custom?: CustomKinshipTerms): Required<CustomKinshipTerms> {

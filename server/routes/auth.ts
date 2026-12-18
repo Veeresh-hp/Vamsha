@@ -182,6 +182,147 @@ router.post('/quick-signin', async (req, res, next) => {
   }
 });
 
+// Verified Google OAuth ("Continue with Google" ID token / access token sign-in)
+router.post('/google', async (req, res, next) => {
+  try {
+    const schema = z.object({
+      credential: z.string().optional(),
+      accessToken: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success || (!parsed.data.credential && !parsed.data.accessToken)) {
+      res.status(400).json({ error: 'Google credential or accessToken is required' });
+      return;
+    }
+
+    let googleProfile: {
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+      aud?: string;
+    };
+
+    if (parsed.data.credential) {
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(parsed.data.credential)}`
+      );
+      if (!verifyRes.ok) {
+        res.status(401).json({ error: 'Invalid Google sign-in token' });
+        return;
+      }
+      googleProfile = (await verifyRes.json()) as typeof googleProfile;
+      const expectedAud = process.env.GOOGLE_CLIENT_ID?.trim();
+      if (expectedAud && googleProfile.aud && googleProfile.aud !== expectedAud) {
+        res.status(401).json({ error: 'Google token audience mismatch' });
+        return;
+      }
+    } else {
+      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${parsed.data.accessToken}` },
+      });
+      if (!userInfoRes.ok) {
+        res.status(401).json({ error: 'Invalid Google access token' });
+        return;
+      }
+      googleProfile = (await userInfoRes.json()) as typeof googleProfile;
+    }
+
+    const emailClean = googleProfile.email?.trim().toLowerCase();
+    const verified = googleProfile.email_verified === true || googleProfile.email_verified === 'true';
+    if (!emailClean || !verified) {
+      res.status(401).json({ error: 'Verified Google email is required' });
+      return;
+    }
+
+    const db = await getDb();
+    if (isTrustedAutoEmail(emailClean)) {
+      const provisioned = await provisionAndLoadTrustedUser(db, emailClean);
+      if (googleProfile.picture && !provisioned.user.avatarUrl) {
+        await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', googleProfile.picture, provisioned.user.id);
+        provisioned.user.avatarUrl = googleProfile.picture;
+      }
+      const token = await signAuthToken(provisioned.user.id);
+      res.json({
+        token,
+        user: provisioned.user,
+        families: provisioned.families,
+        defaultFamilyId: provisioned.defaultFamilyId,
+      });
+      return;
+    }
+
+    let userRow = await db.get<Record<string, unknown>>(
+      'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
+      emailClean
+    );
+    let userId: string;
+    let defaultFamilyId: string | undefined;
+
+    if (!userRow) {
+      userId = uuid();
+      const displayName = googleProfile.name?.trim() || emailClean.split('@')[0];
+      await db.run(
+        `INSERT INTO users (id, email, password_hash, full_name, avatar_url, preferred_lang)
+         VALUES (?, ?, ?, ?, ?, 'en')`,
+        userId,
+        emailClean,
+        await bcrypt.hash(uuid(), 10),
+        displayName,
+        googleProfile.picture || null
+      );
+
+      defaultFamilyId = uuid();
+      await db.run(
+        `INSERT INTO families (id, name, default_lang, created_by)
+         VALUES (?, ?, 'en', ?)`,
+        defaultFamilyId,
+        `${displayName.split(' ').slice(-1)[0]} Family`,
+        userId
+      );
+      const selfMemberId = uuid();
+      await db.run(
+        `INSERT INTO family_members (id, family_id, full_name, photo_url, gender, is_living, generation, linked_user_id, status, created_by)
+         VALUES (?, ?, ?, ?, 'unknown', 1, 1, ?, 'approved', ?)`,
+        selfMemberId,
+        defaultFamilyId,
+        displayName,
+        googleProfile.picture || null,
+        userId,
+        userId
+      );
+      await db.run(
+        `INSERT INTO user_permissions (id, family_id, user_id, role, linked_member_id)
+         VALUES (?, ?, ?, 'owner', ?)`,
+        uuid(),
+        defaultFamilyId,
+        userId,
+        selfMemberId
+      );
+      userRow = (await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', userId))!;
+    } else {
+      userId = String(userRow.id);
+      if (googleProfile.picture && !userRow.avatar_url) {
+        await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', googleProfile.picture, userId);
+        userRow.avatar_url = googleProfile.picture;
+      }
+    }
+
+    const [token, families] = await Promise.all([
+      signAuthToken(userId),
+      getFamiliesForUser(db, userId),
+    ]);
+    res.json({
+      token,
+      user: mapUser(userRow),
+      families,
+      defaultFamilyId: defaultFamilyId || families[0]?.id,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Frictionless workspace session (starts with a clean empty family so user adds genuine relatives)
 router.post('/auto-session', async (req, res, next) => {
   try {

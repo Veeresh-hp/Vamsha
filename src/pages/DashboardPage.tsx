@@ -6,6 +6,7 @@ import {
   ExternalLink,
   GitBranch,
   Layers,
+  MessageCircle,
   Network,
   Search,
   UserPlus,
@@ -15,6 +16,7 @@ import type { ActivityLog, FamilyMember, Relationship } from '../../shared/types
 import { calculateRelationship, computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { apiRequest, cachedGet, getCachedResponse } from '../lib/api';
+import { buildBirthdayWishUrl } from '../lib/whatsapp';
 import { Avatar, Skeleton } from '../components/ui';
 
 interface DashboardData {
@@ -573,12 +575,11 @@ export const DashboardPage: React.FC = () => {
                   const memberObj = (data?.members || []).find((m) => m.id === b.memberId);
                   const relText = memberObj && preview.selfMember ? preview.enRelFor(memberObj) : 'Relative';
                   return (
-                    <Link
+                    <div
                       key={b.memberId}
-                      to={`/members/${b.memberId}`}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-[#F5F4EF] p-3 hover:bg-[#E2F6E1]/60 transition dark:bg-[#1E2722]"
+                      className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F4EF] p-3 hover:bg-[#E2F6E1]/60 transition dark:bg-[#1E2722]"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <Link to={`/members/${b.memberId}`} className="flex items-center gap-3 min-w-0 flex-1">
                         <Avatar name={b.fullName} src={b.photoUrl} size="sm" />
                         <div className="min-w-0">
                           <div className="truncate text-xs font-bold text-[#252923] dark:text-white">{b.fullName}</div>
@@ -586,11 +587,23 @@ export const DashboardPage: React.FC = () => {
                             Turning {b.years} • {relText}
                           </div>
                         </div>
+                      </Link>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-heritage text-xs font-medium text-[#252923] dark:text-[#E2F6E1]">
+                          {formatShortDate(b.nextDate)}
+                        </span>
+                        <a
+                          href={buildBirthdayWishUrl(b.fullName, b.years, memberObj?.phone)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Send Birthday Wish on WhatsApp"
+                          className="inline-flex items-center gap-1 rounded-full bg-[#D3E8D3] px-2.5 py-1 text-[10px] font-semibold text-[#12362C] hover:bg-[#193D32] hover:text-white transition-colors"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          Wish
+                        </a>
                       </div>
-                      <span className="font-mono-heritage shrink-0 text-xs font-medium text-[#252923] dark:text-[#E2F6E1]">
-                        {formatShortDate(b.nextDate)}
-                      </span>
-                    </Link>
+                    </div>
                   );
                 })}
               </div>

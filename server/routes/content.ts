@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { getDb, getUploadDir } from '../db/database.js';
 import { requireAuth, requireFamilyRole, type AuthedRequest } from '../middleware/auth.js';
 import { logActivity } from '../utils/audit.js';
+import { uploadToCloudinary } from '../utils/cloudinary.js';
 import {
   mapActivityLog,
   mapAlbum,
@@ -25,15 +26,30 @@ import { computeGenerations } from '../../shared/relationshipEngine.js';
 
 const router = Router();
 
-const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const ALLOWED_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/webm',
+  'video/webm',
+  'audio/mp4',
+  'audio/aac',
+]);
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 4 * 1024 * 1024 },
+  limits: { fileSize: 12 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME.has(file.mimetype)) {
+    const cleanMime = file.mimetype.split(';')[0].trim().toLowerCase();
+    if (ALLOWED_MIME.has(cleanMime) || cleanMime.startsWith('audio/')) {
       cb(null, true);
     } else {
-      cb(new Error('Only JPEG, PNG, WEBP, and GIF images up to 4MB are allowed.'));
+      cb(new Error('Only JPEG, PNG, WEBP, GIF images and MP3/WAV/OGG/WEBM/M4A audio up to 12MB are allowed.'));
     }
   },
 });
@@ -142,22 +158,39 @@ router.post('/invitations/accept/:token', requireAuth, async (req: AuthedRequest
 
 router.use(requireAuth);
 
-// Upload endpoint (persists in DB so it works cleanly on Vercel serverless + Supabase PG)
+// Upload endpoint (streams to Cloudinary CDN when configured, with Postgres/local fallback)
 router.post('/:familyId/upload', requireFamilyRole('editor'), upload.single('file'), async (req: AuthedRequest, res, next) => {
   try {
     if (!req.file) {
-      res.status(400).json({ error: 'No image file uploaded' });
+      res.status(400).json({ error: 'No file uploaded' });
       return;
     }
-    const ext = path.extname(req.file.originalname).toLowerCase() || '.png';
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : '.png';
+
+    const cleanMime = req.file.mimetype.split(';')[0].trim().toLowerCase();
+    const fallbackExt = cleanMime.startsWith('audio/') || cleanMime.startsWith('video/') ? '.webm' : '.png';
+    const ext = path.extname(req.file.originalname).toLowerCase() || fallbackExt;
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.ogg', '.webm', '.m4a', '.mp4', '.aac'].includes(ext)
+      ? ext
+      : fallbackExt;
     const filename = `${uuid()}${safeExt}`;
+
+    const cloudUrl = await uploadToCloudinary({
+      buffer: req.file.buffer,
+      mimetype: cleanMime,
+      filename,
+      folder: `vamsha/${req.params.familyId}`,
+    });
+
+    if (cloudUrl) {
+      res.status(201).json({ url: cloudUrl, storage: 'cloudinary' });
+      return;
+    }
 
     const db = await getDb();
     await db.run(
       'INSERT INTO uploaded_files (filename, mime_type, data_base64) VALUES (?, ?, ?)',
       filename,
-      req.file.mimetype,
+      cleanMime,
       req.file.buffer.toString('base64')
     );
 
@@ -171,7 +204,7 @@ router.post('/:familyId/upload', requireFamilyRole('editor'), upload.single('fil
       }
     }
 
-    res.status(201).json({ url: `/uploads/${filename}` });
+    res.status(201).json({ url: `/uploads/${filename}`, storage: 'db' });
   } catch (err) {
     next(err);
   }
@@ -921,6 +954,102 @@ router.post('/:familyId/notifications/read-all', requireFamilyRole('viewer'), as
       req.user!.id
     );
     res.json({ message: 'All notifications marked read' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Member Voice Stories (Oral History)
+router.get('/:familyId/members/:memberId/voice-stories', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    const rows = await db.all<Record<string, unknown>>(
+      'SELECT * FROM voice_stories WHERE family_id = ? AND member_id = ? ORDER BY created_at DESC',
+      req.params.familyId,
+      req.params.memberId
+    );
+    res.json({
+      stories: rows.map((r) => ({
+        id: String(r.id),
+        familyId: String(r.family_id),
+        memberId: String(r.member_id),
+        title: String(r.title),
+        language: (r.language === 'kn' ? 'kn' : 'en') as 'en' | 'kn',
+        audioUrl: String(r.audio_url),
+        durationSeconds: r.duration_seconds !== null && r.duration_seconds !== undefined ? Number(r.duration_seconds) : null,
+        recordedBy: r.recorded_by ? String(r.recorded_by) : null,
+        createdAt: String(r.created_at),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:familyId/members/:memberId/voice-stories', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const schema = z.object({
+      title: z.string().min(1),
+      language: z.enum(['en', 'kn']).default('en'),
+      audioUrl: z.string().min(1),
+      durationSeconds: z.number().int().nonnegative().nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid voice story data' });
+      return;
+    }
+
+    const db = await getDb();
+    const id = uuid();
+    const d = parsed.data;
+    await db.run(
+      `INSERT INTO voice_stories (id, family_id, member_id, title, language, audio_url, duration_seconds, recorded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      req.params.familyId,
+      req.params.memberId,
+      d.title.trim(),
+      d.language,
+      d.audioUrl,
+      d.durationSeconds ?? null,
+      req.user!.id
+    );
+
+    await logActivity({
+      familyId: req.params.familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'added_voice_story',
+      entityType: 'voice_story',
+      entityId: id,
+      details: { title: d.title, memberId: req.params.memberId },
+    });
+
+    const row = (await db.get<Record<string, unknown>>('SELECT * FROM voice_stories WHERE id = ?', id))!;
+    res.status(201).json({
+      story: {
+        id: String(row.id),
+        familyId: String(row.family_id),
+        memberId: String(row.member_id),
+        title: String(row.title),
+        language: (row.language === 'kn' ? 'kn' : 'en') as 'en' | 'kn',
+        audioUrl: String(row.audio_url),
+        durationSeconds: row.duration_seconds !== null && row.duration_seconds !== undefined ? Number(row.duration_seconds) : null,
+        recordedBy: row.recorded_by ? String(row.recorded_by) : null,
+        createdAt: String(row.created_at),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:familyId/voice-stories/:storyId', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const db = await getDb();
+    await db.run('DELETE FROM voice_stories WHERE id = ? AND family_id = ?', req.params.storyId, req.params.familyId);
+    res.json({ message: 'Voice story deleted' });
   } catch (err) {
     next(err);
   }

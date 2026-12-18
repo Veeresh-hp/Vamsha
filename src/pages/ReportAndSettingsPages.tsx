@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import {
   Activity,
   AlertTriangle,
+  Bell,
   Check,
   ChevronDown,
   ChevronUp,
@@ -22,6 +23,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -35,6 +37,7 @@ import type {
   FamilyRole,
   Invitation,
   MissingInfoIssue,
+  NotificationItem,
   Relationship,
   ShareLink,
   UserPermission,
@@ -43,6 +46,7 @@ import { computeGenerations } from '../../shared/relationshipEngine';
 import { useApp } from '../context/AppContext';
 import { getT } from '../i18n/translations';
 import { apiRequest, cachedGet, getCachedResponse, getStoredToken } from '../lib/api';
+import { toStorageIso } from '../lib/dateFormat';
 import {
   Avatar,
   Badge,
@@ -56,6 +60,33 @@ import {
   Textarea,
 } from '../components/ui';
 
+function parseCsvLines(text: string): string[][] {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  return lines.map((line) => {
+    const cells: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        cells.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur.trim());
+    return cells;
+  });
+}
+
 export const HeritageReportPage: React.FC = () => {
   const { activeFamily, lang, notify } = useApp();
   const isKn = lang === 'kn';
@@ -64,6 +95,9 @@ export const HeritageReportPage: React.FC = () => {
   const [branches, setBranches] = useState<FamilyBranch[]>([]);
   const [events, setEvents] = useState<FamilyEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
 
   useEffect(() => {
     if (!activeFamily) return;
@@ -156,6 +190,182 @@ export const HeritageReportPage: React.FC = () => {
     notify('Heritage report PDF generated');
   };
 
+  const exportPosterPdf = () => {
+    const pdf = new jsPDF({ unit: 'pt', format: 'a3', orientation: 'landscape' });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+
+    pdf.setFillColor(248, 247, 242);
+    pdf.rect(0, 0, pageW, pageH, 'F');
+    pdf.setFillColor(25, 61, 50);
+    pdf.rect(0, 0, pageW, 74, 'F');
+    pdf.setDrawColor(196, 164, 106);
+    pdf.setLineWidth(2);
+    pdf.line(0, 74, pageW, 74);
+
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(22);
+    pdf.text(`${activeFamily?.name || 'Vamsha'} — Family Constellation Poster`, 40, 36);
+    pdf.setFontSize(11);
+    pdf.text(
+      `${activeFamily?.originVillage ? `${activeFamily.originVillage} • ` : ''}${members.length} Family Members • ${genNumbers.length} Generations`,
+      40,
+      58
+    );
+
+    let y = 104;
+    for (const g of genNumbers) {
+      const list = byGen.get(g) || [];
+      if (y > pageH - 110) {
+        pdf.addPage('a3', 'landscape');
+        pdf.setFillColor(248, 247, 242);
+        pdf.rect(0, 0, pageW, pageH, 'F');
+        y = 48;
+      }
+
+      pdf.setTextColor(25, 61, 50);
+      pdf.setFontSize(13);
+      pdf.text(`GENERATION ${g}`, 40, y);
+      y += 12;
+
+      const cardW = 160;
+      const cardH = 54;
+      const gap = 14;
+      const cols = Math.max(1, Math.floor((pageW - 80 + gap) / (cardW + gap)));
+
+      list.forEach((m, idx) => {
+        const col = idx % cols;
+        if (idx > 0 && col === 0) {
+          y += cardH + 12;
+          if (y > pageH - 80) {
+            pdf.addPage('a3', 'landscape');
+            pdf.setFillColor(248, 247, 242);
+            pdf.rect(0, 0, pageW, pageH, 'F');
+            y = 48;
+          }
+        }
+        const x = 40 + col * (cardW + gap);
+        pdf.setFillColor(255, 255, 255);
+        pdf.setDrawColor(193, 200, 195);
+        pdf.setLineWidth(1);
+        pdf.roundedRect(x, y, cardW, cardH, 8, 8, 'FD');
+
+        pdf.setTextColor(37, 41, 35);
+        pdf.setFontSize(10);
+        pdf.text(m.fullName.slice(0, 24), x + 10, y + 19);
+
+        pdf.setTextColor(65, 72, 69);
+        pdf.setFontSize(8);
+        const year = m.dateOfBirth ? m.dateOfBirth.slice(0, 4) : '';
+        const meta = [year, m.currentLocation || m.nativePlace].filter(Boolean).join(' • ');
+        pdf.text(meta.slice(0, 28) || (m.isLiving ? 'Living' : 'Deceased'), x + 10, y + 34);
+        if (m.occupation) {
+          pdf.text(m.occupation.slice(0, 28), x + 10, y + 45);
+        }
+      });
+
+      y += cardH + 26;
+    }
+
+    pdf.save(`${activeFamily?.name || 'vamsha'}-A3-poster.pdf`);
+    notify('A3 Wall-Poster PDF exported');
+  };
+
+  const downloadCsvTemplate = () => {
+    const sample = [
+      'Full Name,Gender,Date of Birth,Current Location,Native Place,Occupation,Blood Group,Phone,Generation,Father Name,Mother Name,Spouse Name',
+      'Veerappa H P,male,10/05/1942,Davangere,Davangere,Agriculturist,O+,,1,,,Nirmala H P',
+      'Nirmala H P,female,15/08/1947,Davangere,Davangere,Homemaker,A+,,1,,,Veerappa H P',
+      'Rajashekharappa H P,male,03/10/1967,Davangere,Davangere,Teacher,B+,,2,Veerappa H P,Nirmala H P,Vidya H P',
+    ].join('\n');
+    const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vamsha-import-template.csv';
+    a.click();
+  };
+
+  const handleBulkCsvImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFamily || !csvText.trim()) return;
+    const grid = parseCsvLines(csvText);
+    if (grid.length < 2) {
+      notify('Include a header row and at least 1 family member row.', 'error');
+      return;
+    }
+    const headers = grid[0].map((h) => h.toLowerCase());
+    const colIdx = (needle: string) => headers.findIndex((h) => h.includes(needle));
+    const iName = colIdx('full name') >= 0 ? colIdx('full name') : colIdx('name');
+    if (iName < 0) {
+      notify('CSV must include a "Full Name" column.', 'error');
+      return;
+    }
+
+    const rows = grid
+      .slice(1)
+      .map((cols) => {
+        const val = (idx: number) => (idx >= 0 ? (cols[idx] || '').trim() : '');
+        const fullName = val(iName);
+        if (!fullName) return null;
+        const rawGender = val(colIdx('gender')).toLowerCase();
+        const gender =
+          rawGender === 'male' || rawGender === 'm'
+            ? 'male'
+            : rawGender === 'female' || rawGender === 'f'
+              ? 'female'
+              : rawGender === 'other'
+                ? 'other'
+                : 'unknown';
+        const genRaw = val(colIdx('generation'));
+        const genNum = genRaw && /^\d+$/.test(genRaw) ? Number(genRaw) : null;
+        return {
+          fullName,
+          gender,
+          dateOfBirth: toStorageIso(val(colIdx('birth'))),
+          currentLocation: val(colIdx('current')) || val(colIdx('city')) || null,
+          nativePlace: val(colIdx('native')) || val(colIdx('village')) || null,
+          occupation: val(colIdx('occupation')) || null,
+          bloodGroup: val(colIdx('blood')) || null,
+          phone: val(colIdx('phone')) || null,
+          generation: genNum,
+          fatherName: val(colIdx('father')) || null,
+          motherName: val(colIdx('mother')) || null,
+          spouseName: val(colIdx('spouse')) || null,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+    if (rows.length === 0) {
+      notify('No valid member rows found in CSV.', 'error');
+      return;
+    }
+
+    setImportingCsv(true);
+    try {
+      const res = await apiRequest<{ importedCount: number; linkedCount: number }>(
+        `/api/families/${activeFamily.id}/members/bulk-import`,
+        { method: 'POST', body: JSON.stringify({ rows }) }
+      );
+      notify(`Imported ${res.importedCount} member(s) and linked ${res.linkedCount} connection(s)!`);
+      setImportOpen(false);
+      setCsvText('');
+      const [mRes, bRes, eRes] = await Promise.all([
+        apiRequest<{ members: FamilyMember[]; relationships: Relationship[] }>(`/api/families/${activeFamily.id}/members`),
+        apiRequest<{ branches: FamilyBranch[] }>(`/api/families/${activeFamily.id}/branches`),
+        apiRequest<{ events: FamilyEvent[] }>(`/api/families/${activeFamily.id}/events`),
+      ]);
+      setMembers(mRes.members);
+      setRelationships(mRes.relationships);
+      setBranches(bRes.branches);
+      setEvents(eRes.events);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setImportingCsv(false);
+    }
+  };
+
   if (loading) return <Skeleton className="mx-auto max-w-5xl h-96 rounded-2xl" />;
 
   return (
@@ -173,17 +383,70 @@ export const HeritageReportPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {activeFamily?.role !== 'viewer' && (
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" /> Import CSV
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={exportCsv}>
             <FileSpreadsheet className="h-4 w-4" /> Export CSV
           </Button>
+          <Button variant="outline" size="sm" onClick={exportPosterPdf}>
+            <Download className="h-4 w-4" /> A3 Poster PDF
+          </Button>
           <Button variant="outline" size="sm" onClick={exportPdfReport}>
-            <Download className="h-4 w-4" /> Export PDF
+            <Download className="h-4 w-4" /> Report PDF
           </Button>
           <Button size="sm" onClick={() => window.print()}>
             <Printer className="h-4 w-4" /> Print Report
           </Button>
         </div>
       </div>
+
+      <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Bulk Import Relatives via CSV" maxWidth="max-w-xl">
+        <form onSubmit={handleBulkCsvImport} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F4EF] p-3 text-xs dark:bg-[#1E2722]">
+            <span className="text-[#414845] dark:text-[#C1C8C3]">
+              Upload a CSV or paste rows below. Father, Mother &amp; Spouse names are auto-linked.
+            </span>
+            <button
+              type="button"
+              onClick={downloadCsvTemplate}
+              className="font-semibold text-[#193D32] hover:underline cursor-pointer dark:text-[#A5B9A5]"
+            >
+              Download Sample CSV
+            </button>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#C1C8C3] px-4 py-2 text-xs font-semibold hover:border-[#193D32]">
+            <Upload className="h-3.5 w-3.5 text-[#193D32]" /> Choose .csv file
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={async (ev) => {
+                const f = ev.target.files?.[0];
+                if (f) setCsvText(await f.text());
+              }}
+            />
+          </label>
+          <Textarea
+            label="CSV Content"
+            rows={7}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder="Full Name,Gender,Date of Birth,Current Location,Native Place,Generation,Father Name,Mother Name,Spouse Name"
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={importingCsv}>
+              Import Family Members
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Card className="p-8 space-y-8">
         <div className="border-b border-[#C1C8C3]/50 pb-6 dark:border-[#2A352E]">
@@ -921,6 +1184,20 @@ export const FamilySettingsPage: React.FC = () => {
                 <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} className="accent-[#193D32]" />
                 <span>Allow public discovery (off by default for invite-only privacy)</span>
               </label>
+              <label className="flex items-center gap-2.5 rounded-2xl bg-[#F5F4EF] px-4 py-3 text-xs cursor-pointer dark:bg-[#1E2722]">
+                <input
+                  type="checkbox"
+                  checked={kinshipTerms.requireApproval === 'true'}
+                  onChange={(e) =>
+                    setKinshipTerms({
+                      ...kinshipTerms,
+                      requireApproval: e.target.checked ? 'true' : 'false',
+                    })
+                  }
+                  className="accent-[#193D32]"
+                />
+                <span>Require Admin approval before Editor additions publish to the tree</span>
+              </label>
 
               <div className="border-t border-[#C1C8C3]/50 pt-4 space-y-3 dark:border-[#2A352E]">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#193D32] dark:text-[#A5B9A5]">
@@ -1123,6 +1400,8 @@ export const AdminDashboardPage: React.FC = () => {
   const [memberFilter, setMemberFilter] = useState('');
   const [duplicates, setDuplicates] = useState<Array<{ name: string; members: FamilyMember[] }>>([]);
   const [pendingMembers, setPendingMembers] = useState<FamilyMember[]>([]);
+  const [pendingRelationships, setPendingRelationships] = useState<Relationship[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [missingIssues, setMissingIssues] = useState<MissingInfoIssue[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -1130,20 +1409,26 @@ export const AdminDashboardPage: React.FC = () => {
     if (!activeFamily) return;
     setLoading(true);
     try {
-      const [aRes, mRes, listRes] = await Promise.all([
-        apiRequest<{ logs: ActivityLog[]; duplicateCandidates: Array<{ name: string; members: FamilyMember[] }>; pendingMembers: FamilyMember[] }>(
-          `/api/families/${activeFamily.id}/admin`
-        ),
+      const [aRes, mRes, listRes, nRes] = await Promise.all([
+        apiRequest<{
+          logs: ActivityLog[];
+          duplicateCandidates: Array<{ name: string; members: FamilyMember[] }>;
+          pendingMembers: FamilyMember[];
+          pendingRelationships: Relationship[];
+        }>(`/api/families/${activeFamily.id}/admin`),
         apiRequest<{ issues: MissingInfoIssue[] }>(`/api/families/${activeFamily.id}/members/missing-info`),
         apiRequest<{ members: Array<FamilyMember & { computedGeneration?: number }> }>(
           `/api/families/${activeFamily.id}/members`
         ),
+        apiRequest<{ notifications: NotificationItem[] }>(`/api/families/${activeFamily.id}/notifications`),
       ]);
       setLogs(aRes.logs);
       setDuplicates(aRes.duplicateCandidates);
       setPendingMembers(aRes.pendingMembers);
+      setPendingRelationships(aRes.pendingRelationships || []);
       setMissingIssues(mRes.issues);
       setMembers(listRes.members);
+      setNotifications(nRes.notifications || []);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
@@ -1295,19 +1580,90 @@ export const AdminDashboardPage: React.FC = () => {
         </Card>
 
         <Card className="p-6 space-y-3">
-          <h2 className="font-editorial text-xl font-semibold">Contribution Review Queue</h2>
-          {pendingMembers.length === 0 ? (
-            <p className="text-xs text-[#717975]">All member contributions are reviewed and approved.</p>
+          <div className="flex items-center justify-between">
+            <h2 className="font-editorial text-xl font-semibold">
+              Contribution Review Queue ({pendingMembers.length + pendingRelationships.length})
+            </h2>
+          </div>
+          {pendingMembers.length === 0 && pendingRelationships.length === 0 ? (
+            <p className="text-xs text-[#717975]">All member contributions and connections are reviewed and approved.</p>
           ) : (
-            pendingMembers.map((m) => (
-              <div key={m.id} className="flex items-center justify-between rounded-xl border border-[#C1C8C3]/60 p-3 text-xs">
-                <span className="font-bold">{m.fullName}</span>
-                <div className="flex gap-1.5">
-                  <Button size="sm" onClick={() => moderate('member', m.id, 'approved')}><Check className="h-3 w-3" /></Button>
-                  <Button size="sm" variant="danger" onClick={() => moderate('member', m.id, 'rejected')}><X className="h-3 w-3" /></Button>
+            <div className="space-y-2">
+              {pendingMembers.map((m) => (
+                <div key={m.id} className="flex items-center justify-between rounded-xl border border-[#C4A46A]/60 bg-[#FFEFD7]/40 p-3 text-xs dark:bg-[#2A2215]">
+                  <div>
+                    <span className="font-bold">{m.fullName}</span>
+                    <span className="ml-2 text-[11px] text-[#717975]">(New Member)</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Button size="sm" onClick={() => moderate('member', m.id, 'approved')}><Check className="h-3 w-3" /></Button>
+                    <Button size="sm" variant="danger" onClick={() => moderate('member', m.id, 'rejected')}><X className="h-3 w-3" /></Button>
+                  </div>
                 </div>
-              </div>
-            ))
+              ))}
+              {pendingRelationships.map((r) => {
+                const aName = members.find((m) => m.id === r.memberAId)?.fullName || r.memberAId;
+                const bName = members.find((m) => m.id === r.memberBId)?.fullName || r.memberBId;
+                return (
+                  <div key={r.id} className="flex items-center justify-between rounded-xl border border-[#C4A46A]/60 bg-[#FFEFD7]/40 p-3 text-xs dark:bg-[#2A2215]">
+                    <div>
+                      <span className="font-bold">{aName} ↔ {bName}</span>
+                      <span className="ml-2 text-[11px] text-[#717975]">({r.type.replace('_', ' ')})</span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Button size="sm" onClick={() => moderate('relationship', r.id, 'approved')}><Check className="h-3 w-3" /></Button>
+                      <Button size="sm" variant="danger" onClick={() => moderate('relationship', r.id, 'rejected')}><X className="h-3 w-3" /></Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-6 space-y-3 lg:col-span-2">
+          <div className="flex items-center justify-between">
+            <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
+              <Bell className="h-4.5 w-4.5 text-[#193D32] dark:text-[#A5B9A5]" />
+              Notifications ({notifications.filter((n) => !n.isRead).length} Unread)
+            </h2>
+            {notifications.some((n) => !n.isRead) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  if (!activeFamily) return;
+                  await apiRequest(`/api/families/${activeFamily.id}/notifications/read-all`, { method: 'POST' });
+                  setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+                }}
+              >
+                Mark All Read
+              </Button>
+            )}
+          </div>
+          {notifications.length === 0 ? (
+            <p className="text-xs text-[#717975]">No pending change alerts or notifications yet.</p>
+          ) : (
+            <div className="max-h-48 space-y-2 overflow-y-auto">
+              {notifications.map((n) => (
+                <div
+                  key={n.id}
+                  className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs ${
+                    n.isRead ? 'bg-[#F5F4EF] dark:bg-[#1E2722]' : 'border border-[#C4A46A]/70 bg-[#FFEFD7]/50 dark:bg-[#2A2215]'
+                  }`}
+                >
+                  <div>
+                    <div className="font-bold">{lang === 'kn' && n.titleKn ? n.titleKn : n.title}</div>
+                    <div className="text-[#414845] dark:text-[#C1C8C3]">
+                      {lang === 'kn' && n.messageKn ? n.messageKn : n.message}
+                    </div>
+                  </div>
+                  <span className="font-mono-heritage text-[11px] text-[#717975] shrink-0">
+                    {n.createdAt.slice(0, 10)}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </Card>
 

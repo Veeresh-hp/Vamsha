@@ -44,6 +44,7 @@ const memberPayloadSchema = z.object({
   marriageDate: z.string().nullable().optional(),
   siblingIds: z.array(z.string()).optional(),
   childIds: z.array(z.string()).optional(),
+  submitForApproval: z.boolean().optional(),
 });
 
 router.get('/:familyId/members', requireFamilyRole('viewer'), async (req: AuthedRequest, res, next) => {
@@ -216,7 +217,14 @@ router.post('/:familyId/members', requireFamilyRole('editor'), async (req: Authe
     const data = parsed.data;
     const memberId = uuid();
     const isLiving = data.dateOfDeath ? false : data.isLiving;
-    const status = 'approved';
+
+    let requireApproval = false;
+    if (req.familyRole === 'editor') {
+      const famRow = await db.get<Record<string, unknown>>('SELECT * FROM families WHERE id = ?', familyId);
+      const fam = famRow ? mapFamily(famRow) : null;
+      requireApproval = Boolean(data.submitForApproval || fam?.customKinshipTerms?.requireApproval === 'true');
+    }
+    const status = requireApproval ? 'pending' : 'approved';
 
     await db.run(
       `INSERT INTO family_members (
@@ -328,14 +336,27 @@ router.post('/:familyId/members', requireFamilyRole('editor'), async (req: Authe
       familyId,
       userId: req.user!.id,
       userName: req.user!.fullName,
-      action: 'added_member',
+      action: status === 'pending' ? 'proposed_member' : 'added_member',
       entityType: 'member',
       entityId: memberId,
-      details: { fullName: data.fullName, links: createdLinks },
+      details: { fullName: data.fullName, links: createdLinks, status },
     });
 
+    if (status === 'pending') {
+      await db.run(
+        `INSERT INTO notifications (id, family_id, user_id, type, title, title_kn, message, message_kn, link)
+         VALUES (?, ?, NULL, 'pending_approval', ?, ?, ?, ?, '/admin')`,
+        uuid(),
+        familyId,
+        'Pending Member Approval',
+        'ಸದಸ್ಯರ ಅನುಮೋದನೆ ಬಾಕಿ ಇದೆ',
+        `${req.user!.fullName} proposed adding ${data.fullName.trim()} to the family tree.`,
+        `${req.user!.fullName} ಅವರು ${data.fullName.trim()} ಅವರನ್ನು ಸೇರಿಸಲು ವಿನಂತಿಸಿದ್ದಾರೆ.`
+      );
+    }
+
     const row = (await db.get<Record<string, unknown>>('SELECT * FROM family_members WHERE id = ?', memberId))!;
-    res.status(201).json({ member: mapMember(row) });
+    res.status(201).json({ member: mapMember(row), pendingApproval: status === 'pending' });
   } catch (err) {
     next(err);
   }
@@ -511,6 +532,138 @@ router.delete('/:familyId/members/:memberId', requireFamilyRole('editor'), async
     });
 
     res.json({ message: 'Member deleted' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:familyId/members/bulk-import', requireFamilyRole('editor'), async (req: AuthedRequest, res, next) => {
+  try {
+    const rowSchema = z.object({
+      fullName: z.string().min(1),
+      gender: z.enum(['male', 'female', 'other', 'unknown']).optional().default('unknown'),
+      dateOfBirth: z.string().nullable().optional(),
+      dateOfDeath: z.string().nullable().optional(),
+      currentLocation: z.string().nullable().optional(),
+      nativePlace: z.string().nullable().optional(),
+      occupation: z.string().nullable().optional(),
+      bloodGroup: z.string().nullable().optional(),
+      phone: z.string().nullable().optional(),
+      email: z.string().nullable().optional(),
+      generation: z.number().int().nullable().optional(),
+      fatherName: z.string().nullable().optional(),
+      motherName: z.string().nullable().optional(),
+      spouseName: z.string().nullable().optional(),
+    });
+    const parsed = z.object({ rows: z.array(rowSchema).min(1).max(300) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid CSV rows payload' });
+      return;
+    }
+
+    const db = await getDb();
+    const familyId = req.params.familyId;
+    const existingRows = await db.all<Record<string, unknown>>(
+      "SELECT * FROM family_members WHERE family_id = ? AND status != 'rejected'",
+      familyId
+    );
+    const idByName = new Map<string, string>();
+    for (const r of existingRows) {
+      idByName.set(String(r.full_name).trim().toLowerCase(), String(r.id));
+    }
+
+    let importedCount = 0;
+    const pendingRelations: Array<{ memberId: string; fatherName?: string | null; motherName?: string | null; spouseName?: string | null }> = [];
+
+    for (const item of parsed.data.rows) {
+      const cleanName = item.fullName.trim();
+      const key = cleanName.toLowerCase();
+      let memberId = idByName.get(key);
+      if (!memberId) {
+        memberId = uuid();
+        const isLiving = item.dateOfDeath ? 0 : 1;
+        await db.run(
+          `INSERT INTO family_members (
+            id, family_id, full_name, gender, date_of_birth, date_of_death, is_living,
+            blood_group, phone, email, current_location, native_place, occupation, generation, status, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
+          memberId,
+          familyId,
+          cleanName,
+          item.gender || 'unknown',
+          item.dateOfBirth || null,
+          item.dateOfDeath || null,
+          isLiving,
+          item.bloodGroup || null,
+          item.phone || null,
+          item.email || null,
+          item.currentLocation || null,
+          item.nativePlace || null,
+          item.occupation || null,
+          item.generation ?? null,
+          req.user!.id
+        );
+        idByName.set(key, memberId);
+        importedCount += 1;
+      }
+      pendingRelations.push({
+        memberId,
+        fatherName: item.fatherName,
+        motherName: item.motherName,
+        spouseName: item.spouseName,
+      });
+    }
+
+    let linkedCount = 0;
+    for (const pr of pendingRelations) {
+      const fId = pr.fatherName ? idByName.get(pr.fatherName.trim().toLowerCase()) : undefined;
+      if (fId && fId !== pr.memberId) {
+        const resLink = await insertRelationshipSafe({
+          familyId,
+          memberAId: fId,
+          memberBId: pr.memberId,
+          type: 'parent_child',
+          subtype: 'biological',
+          createdBy: req.user!.id,
+        });
+        if (resLink.ok && !resLink.duplicate) linkedCount += 1;
+      }
+      const mId = pr.motherName ? idByName.get(pr.motherName.trim().toLowerCase()) : undefined;
+      if (mId && mId !== pr.memberId) {
+        const resLink = await insertRelationshipSafe({
+          familyId,
+          memberAId: mId,
+          memberBId: pr.memberId,
+          type: 'parent_child',
+          subtype: 'biological',
+          createdBy: req.user!.id,
+        });
+        if (resLink.ok && !resLink.duplicate) linkedCount += 1;
+      }
+      const sId = pr.spouseName ? idByName.get(pr.spouseName.trim().toLowerCase()) : undefined;
+      if (sId && sId !== pr.memberId) {
+        const resLink = await insertRelationshipSafe({
+          familyId,
+          memberAId: pr.memberId,
+          memberBId: sId,
+          type: 'spouse',
+          subtype: 'married',
+          createdBy: req.user!.id,
+        });
+        if (resLink.ok && !resLink.duplicate) linkedCount += 1;
+      }
+    }
+
+    await logActivity({
+      familyId,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      action: 'bulk_imported_members',
+      entityType: 'member',
+      details: { importedCount, linkedCount },
+    });
+
+    res.status(201).json({ importedCount, linkedCount });
   } catch (err) {
     next(err);
   }

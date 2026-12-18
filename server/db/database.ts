@@ -101,7 +101,7 @@ export async function getDb(): Promise<DbAdapter> {
           connectionTimeoutMillis: 8000,
           idleTimeoutMillis: 30000,
         });
-        const probe = await pool.query("SELECT to_regclass('public.uploaded_files') AS tbl");
+        const probe = await pool.query("SELECT to_regclass('public.voice_stories') AS tbl");
         if (!probe.rows[0]?.tbl) {
           await pool.query(PG_SCHEMA_SQL);
         }
@@ -148,5 +148,17 @@ export function runMigrations(db: DatabaseSync): void {
       data_base64 TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS voice_stories (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+      member_id TEXT NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'en',
+      audio_url TEXT NOT NULL,
+      duration_seconds INTEGER,
+      recorded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_voice_stories_member ON voice_stories(family_id, member_id);
   `);
 }

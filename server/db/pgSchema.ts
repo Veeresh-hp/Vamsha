@@ -225,4 +225,18 @@ CREATE TABLE IF NOT EXISTS uploaded_files (
   data_base64 TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS voice_stories (
+  id TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  language TEXT NOT NULL DEFAULT 'en',
+  audio_url TEXT NOT NULL,
+  duration_seconds INTEGER,
+  recorded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_voice_stories_member ON voice_stories(family_id, member_id);
 `;

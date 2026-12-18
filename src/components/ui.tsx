@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Loader2, MapPin, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { getDefaultAvatarUrl } from '../lib/defaultAvatar';
+import { optimizeMediaUrl } from '../lib/media';
 
 export function cn(...inputs: Array<string | false | null | undefined>) {
   return clsx(inputs);
@@ -154,9 +155,12 @@ export const Avatar: React.FC<{
     xl: 'h-20 w-20 text-2xl',
   };
 
+  const pixelSize = size === 'sm' ? 64 : size === 'md' ? 96 : size === 'lg' ? 128 : 192;
+  const resolvedSrc = optimizeMediaUrl(src, pixelSize) || getDefaultAvatarUrl(gender);
+
   return (
     <img
-      src={src || getDefaultAvatarUrl(gender)}
+      src={resolvedSrc}
       alt={name}
       className={cn(
         'shrink-0 rounded-full object-cover ring-2 ring-white bg-[#EFEEE9] dark:ring-slate-800',

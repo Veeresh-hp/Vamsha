@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Cake, CalendarHeart, Clock, Edit3, Heart, MapPin, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Cake, CalendarHeart, Clock, Edit3, Heart, MapPin, MessageCircle, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { EventType, FamilyEvent, FamilyMember, Relationship } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { apiRequest, cachedGet, getCachedResponse, uploadImage } from '../lib/api';
+import { buildAnniversaryWishUrl, buildBirthdayWishUrl } from '../lib/whatsapp';
 import { extractYearFromDate, formatDmyInput, toDisplayDmy, toStorageIso } from '../lib/dateFormat';
 import {
   Avatar,
@@ -567,24 +568,34 @@ export const EventsRemindersPage: React.FC = () => {
             <p className="text-xs text-[#717975]">No birth dates recorded.</p>
           ) : (
             birthdays.map(({ m, info }) => (
-              <Link
+              <div
                 key={m.id}
-                to={`/members/${m.id}`}
-                className="flex items-center justify-between rounded-xl bg-[#F5F4EF] p-3 hover:bg-[#E2F6E1]/60 dark:bg-[#1E2722]"
+                className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F4EF] p-3 hover:bg-[#E2F6E1]/60 dark:bg-[#1E2722]"
               >
-                <div className="flex items-center gap-2.5">
+                <Link to={`/members/${m.id}`} className="flex items-center gap-2.5 min-w-0 flex-1">
                   <Avatar name={m.fullName} src={m.photoUrl} size="sm" />
-                  <div>
-                    <div className="text-xs font-bold">{m.fullName}</div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">{m.fullName}</div>
                     <div className="font-mono-heritage text-[11px] text-[#414845] dark:text-[#A5B9A5]">
-                      {info.nextDate} (Turns {info.years})
+                      {toDisplayDmy(info.nextDate)} (Turns {info.years})
                     </div>
                   </div>
+                </Link>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono-heritage rounded-full bg-[#E2F6E1] px-2.5 py-0.5 text-[11px] font-medium text-[#12362C]">
+                    {info.daysUntil === 0 ? 'Today' : `${info.daysUntil}d`}
+                  </span>
+                  <a
+                    href={buildBirthdayWishUrl(m.fullName, info.years, m.phone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Send Birthday Wish on WhatsApp"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#193D32] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#12362C] transition-colors"
+                  >
+                    <MessageCircle className="h-3 w-3" /> Wish
+                  </a>
                 </div>
-                <span className="font-mono-heritage rounded-full bg-[#E2F6E1] px-2.5 py-0.5 text-[11px] font-medium text-[#12362C]">
-                  {info.daysUntil === 0 ? 'Today' : `${info.daysUntil}d`}
-                </span>
-              </Link>
+              </div>
             ))
           )}
         </div>
@@ -599,19 +610,30 @@ export const EventsRemindersPage: React.FC = () => {
             anniversaries.map(({ r, a, b, info }) => (
               <div
                 key={r.id}
-                className="flex items-center justify-between rounded-xl bg-[#F5F4EF] p-3 dark:bg-[#1E2722]"
+                className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F4EF] p-3 dark:bg-[#1E2722]"
               >
-                <div>
-                  <div className="text-xs font-bold">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate">
                     {a!.fullName} &amp; {b!.fullName}
                   </div>
                   <div className="font-mono-heritage text-[11px] text-[#414845] dark:text-[#A5B9A5]">
-                    {info!.nextDate} ({info!.years} yrs)
+                    {toDisplayDmy(info!.nextDate)} ({info!.years} yrs)
                   </div>
                 </div>
-                <span className="font-mono-heritage rounded-full bg-[#FFEFD7] px-2.5 py-0.5 text-[11px] font-medium text-[#412D00]">
-                  {info!.daysUntil === 0 ? 'Today' : `${info!.daysUntil}d`}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono-heritage rounded-full bg-[#FFEFD7] px-2.5 py-0.5 text-[11px] font-medium text-[#412D00]">
+                    {info!.daysUntil === 0 ? 'Today' : `${info!.daysUntil}d`}
+                  </span>
+                  <a
+                    href={buildAnniversaryWishUrl(a!.fullName, b!.fullName, info!.years, a!.phone || b!.phone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Send Anniversary Wish on WhatsApp"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#C4A46A] px-2.5 py-1 text-[10px] font-semibold text-[#252923] hover:opacity-90 transition-opacity"
+                  >
+                    <MessageCircle className="h-3 w-3" /> Wish
+                  </a>
+                </div>
               </div>
             ))
           )}

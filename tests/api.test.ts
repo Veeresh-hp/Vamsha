@@ -179,5 +179,68 @@ describe('Vamsha Backend API Integration', () => {
     });
     expect(standardStep1.status).toBe(200);
     expect(standardStep1.data.requiresPassword).toBe(true);
+
+    // Verify Voice Stories, Bulk CSV Import, and Pending Approval workflow
+    const famId = adminLogin.data.defaultFamilyId as string;
+    const bulkRes = await req(
+      `/api/families/${famId}/members/bulk-import`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rows: [
+            { fullName: 'Rudrappa H P', gender: 'male', currentLocation: 'Davangere', generation: 1 },
+            { fullName: 'Shankarappa H P', gender: 'male', currentLocation: 'Davangere', fatherName: 'Rudrappa H P' },
+          ],
+        }),
+      },
+      adminLogin.data.token
+    );
+    expect(bulkRes.status).toBe(201);
+    expect(bulkRes.data.importedCount).toBe(2);
+    expect(bulkRes.data.linkedCount).toBe(1);
+
+    const famMembers = await req(`/api/families/${famId}/members`, {}, adminLogin.data.token);
+    const rudrappa = famMembers.data.members.find((m: any) => m.fullName === 'Rudrappa H P');
+    expect(rudrappa).toBeTruthy();
+
+    const voiceRes = await req(
+      `/api/families/${famId}/members/${rudrappa.id}/voice-stories`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'Davangere Story',
+          language: 'kn',
+          audioUrl: '/uploads/sample.webm',
+          durationSeconds: 18,
+        }),
+      },
+      adminLogin.data.token
+    );
+    expect(voiceRes.status).toBe(201);
+    const voiceList = await req(
+      `/api/families/${famId}/members/${rudrappa.id}/voice-stories`,
+      {},
+      adminLogin.data.token
+    );
+    expect(voiceList.data.stories.length).toBe(1);
+
+    // Editor proposes a pending member and notifies Admin
+    const propRes = await req(
+      `/api/families/${famId}/members`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: 'Pending Cousin',
+          gender: 'female',
+          submitForApproval: true,
+        }),
+      },
+      supLogin.data.token
+    );
+    expect(propRes.status).toBe(201);
+    expect(propRes.data.pendingApproval).toBe(true);
+
+    const adminOverview = await req(`/api/families/${famId}/admin`, {}, adminLogin.data.token);
+    expect(adminOverview.data.pendingMembers.some((m: any) => m.fullName === 'Pending Cousin')).toBe(true);
   });
 });

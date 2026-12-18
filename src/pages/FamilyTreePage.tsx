@@ -214,6 +214,43 @@ export const FamilyTreePage: React.FC = () => {
 
   const filteredMembers = useMemo(() => {
     if (!branchFilter) return members;
+    if (branchFilter === '__nuclear__') {
+      const anchorId = selectedMemberId || selfId || members[0]?.id;
+      if (!anchorId) return members;
+      const keep = new Set<string>([anchorId]);
+      const spouses = new Set<string>();
+      for (const r of relationships) {
+        if (r.type === 'spouse') {
+          if (r.memberAId === anchorId) {
+            keep.add(r.memberBId);
+            spouses.add(r.memberBId);
+          } else if (r.memberBId === anchorId) {
+            keep.add(r.memberAId);
+            spouses.add(r.memberAId);
+          }
+        }
+      }
+      // Parents of anchor & parents of spouse(s), plus children of anchor/spouses (and children's spouses)
+      const childrenIds = new Set<string>();
+      for (const r of relationships) {
+        if (r.type === 'parent_child') {
+          if (r.memberBId === anchorId || spouses.has(r.memberBId)) {
+            keep.add(r.memberAId);
+          }
+          if (r.memberAId === anchorId || spouses.has(r.memberAId)) {
+            keep.add(r.memberBId);
+            childrenIds.add(r.memberBId);
+          }
+        }
+      }
+      for (const r of relationships) {
+        if (r.type === 'spouse') {
+          if (childrenIds.has(r.memberAId)) keep.add(r.memberBId);
+          if (childrenIds.has(r.memberBId)) keep.add(r.memberAId);
+        }
+      }
+      return members.filter((m) => keep.has(m.id));
+    }
     if (branchFilter === '__paternal__') {
       if (sideMemberSets.paternal.size > 1) {
         return members.filter((m) => sideMemberSets.paternal.has(m.id));
@@ -237,7 +274,7 @@ export const FamilyTreePage: React.FC = () => {
       return matIds.size > 0 ? members.filter((m) => m.branchId && matIds.has(m.branchId)) : members;
     }
     return members.filter((m) => m.branchId === branchFilter);
-  }, [members, branches, branchFilter, sideMemberSets]);
+  }, [members, branches, branchFilter, sideMemberSets, relationships, selectedMemberId, selfId]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
@@ -628,6 +665,18 @@ export const FamilyTreePage: React.FC = () => {
               >
                 {lang === 'kn' ? 'ತಾಯಿಯ ಕಡೆ' : 'Maternal'}
               </button>
+              <button
+                type="button"
+                onClick={() => setBranchFilter(branchFilter === '__nuclear__' ? '' : '__nuclear__')}
+                title="Show only Selected Person's Parents, Couple & Children"
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  branchFilter === '__nuclear__'
+                    ? 'bg-[#193D32] text-white font-semibold'
+                    : 'text-[#414845] hover:text-[#252923] dark:text-[#C1C8C3]'
+                }`}
+              >
+                {lang === 'kn' ? 'ದಂಪತಿ & ಮಕ್ಕಳು' : 'Couple & Children'}
+              </button>
             </div>
           </div>
         </div>
@@ -864,6 +913,24 @@ export const FamilyTreePage: React.FC = () => {
                 {lang === 'kn' ? 'ಸಂಪೂರ್ಣ ಪ್ರೊಫೈಲ್ ತೆರೆಯಿರಿ' : 'Open Full Profile'}
                 <ArrowRight className="h-4 w-4" />
               </Link>
+              <button
+                type="button"
+                onClick={() => setBranchFilter(branchFilter === '__nuclear__' ? '' : '__nuclear__')}
+                className={`inline-flex w-full items-center justify-center gap-2 rounded-full border px-5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  branchFilter === '__nuclear__'
+                    ? 'border-[#C4A46A] bg-[#FFEFD7] text-[#412D00]'
+                    : 'border-[#C1C8C3]/80 bg-white text-[#193D32] hover:bg-[#F5F4EF] dark:border-[#2E3A33] dark:bg-[#171E1A] dark:text-[#E2F6E1]'
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                {branchFilter === '__nuclear__'
+                  ? lang === 'kn'
+                    ? 'ಸಂಪೂರ್ಣ ವೃಕ್ಷ ತೋರಿಸಿ'
+                    : 'Show Full Family Tree'
+                  : lang === 'kn'
+                    ? 'ಪೋಷಕರು, ದಂಪತಿ & ಮಕ್ಕಳು ನೋಡಿ'
+                    : 'View Parents, Couple & Children'}
+              </button>
               <button
                 type="button"
                 onClick={() => openAddRelative(selectedMember, 'child')}

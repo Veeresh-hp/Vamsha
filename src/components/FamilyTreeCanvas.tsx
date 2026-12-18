@@ -10,7 +10,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  getBezierPath,
+  getSmoothStepPath,
   useReactFlow,
   useViewport,
 } from '@xyflow/react';
@@ -57,6 +57,8 @@ export interface GenLabelNodeData extends Record<string, unknown> {
 interface CustomEdgeData extends Record<string, unknown> {
   anchorX?: number;
   anchorY?: number;
+  busCoord?: number;
+  direction?: 'vertical' | 'horizontal';
 }
 
 const GenLabelNode: React.FC<NodeProps<Node<GenLabelNodeData>>> = ({ data }) => (
@@ -65,7 +67,69 @@ const GenLabelNode: React.FC<NodeProps<Node<GenLabelNodeData>>> = ({ data }) => 
   </div>
 );
 
+function buildOrthogonalVerticalPath(sx: number, sy: number, tx: number, ty: number, busY: number): string {
+  const dyTop = busY - sy;
+  const dyBot = ty - busY;
+  const dx = tx - sx;
+  if (Math.abs(dx) < 2) {
+    return `M ${sx} ${sy} L ${tx} ${ty}`;
+  }
+  const r = Math.min(10, Math.abs(dx) / 2, Math.abs(dyTop) / 2, Math.abs(dyBot) / 2);
+  const signX = dx > 0 ? 1 : -1;
+  return [
+    `M ${sx} ${sy}`,
+    `L ${sx} ${busY - r}`,
+    `Q ${sx} ${busY} ${sx + signX * r} ${busY}`,
+    `L ${tx - signX * r} ${busY}`,
+    `Q ${tx} ${busY} ${tx} ${busY + r}`,
+    `L ${tx} ${ty}`,
+  ].join(' ');
+}
+
+function buildOrthogonalHorizontalPath(sx: number, sy: number, tx: number, ty: number, busX: number): string {
+  const dxLeft = busX - sx;
+  const dxRight = tx - busX;
+  const dy = ty - sy;
+  if (Math.abs(dy) < 2) {
+    return `M ${sx} ${sy} L ${tx} ${ty}`;
+  }
+  const r = Math.min(10, Math.abs(dy) / 2, Math.abs(dxLeft) / 2, Math.abs(dxRight) / 2);
+  const signY = dy > 0 ? 1 : -1;
+  return [
+    `M ${sx} ${sy}`,
+    `L ${busX - r} ${sy}`,
+    `Q ${busX} ${sy} ${busX} ${sy + signY * r}`,
+    `L ${busX} ${ty - signY * r}`,
+    `Q ${busX} ${ty} ${busX + r} ${ty}`,
+    `L ${tx} ${ty}`,
+  ].join(' ');
+}
+
 const CoupleChildEdge: React.FC<EdgeProps<Edge<CustomEdgeData>>> = ({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  style,
+  data,
+}) => {
+  const sx = data?.anchorX ?? sourceX;
+  const sy = data?.anchorY ?? sourceY;
+  const isHorizontal = data?.direction === 'horizontal';
+
+  let edgePath: string;
+  if (isHorizontal) {
+    const busX = data?.busCoord ?? Math.max(sx + 48, targetX - 42);
+    edgePath = buildOrthogonalHorizontalPath(sx, sy, targetX, targetY, busX);
+  } else {
+    const busY = data?.busCoord ?? Math.max(sy + 48, targetY - 40);
+    edgePath = buildOrthogonalVerticalPath(sx, sy, targetX, targetY, busY);
+  }
+  return <BaseEdge id={id} path={edgePath} style={style} />;
+};
+
+const PedigreeStepEdge: React.FC<EdgeProps<Edge<CustomEdgeData>>> = ({
   id,
   sourceX,
   sourceY,
@@ -74,18 +138,16 @@ const CoupleChildEdge: React.FC<EdgeProps<Edge<CustomEdgeData>>> = ({
   sourcePosition,
   targetPosition,
   style,
-  data,
 }) => {
-  const sx = data?.anchorX ?? sourceX;
-  const sy = data?.anchorY ?? sourceY;
-  const [edgePath] = getBezierPath({
-    sourceX: sx,
-    sourceY: sy,
+  const [edgePath] = getSmoothStepPath({
+    sourceX,
+    sourceY,
     sourcePosition: sourcePosition || Position.Bottom,
     targetX,
     targetY,
     targetPosition: targetPosition || Position.Top,
-    curvature: 0.45,
+    borderRadius: 10,
+    offset: 24,
   });
   return <BaseEdge id={id} path={edgePath} style={style} />;
 };
@@ -99,9 +161,14 @@ const SpouseArcEdge: React.FC<EdgeProps<Edge<CustomEdgeData>>> = ({
   style,
 }) => {
   const midX = (sourceX + targetX) / 2;
-  const midY = (sourceY + targetY) / 2 - 14;
-  const path = `M ${sourceX} ${sourceY} Q ${midX} ${midY} ${targetX} ${targetY}`;
-  return <BaseEdge id={id} path={path} style={style} />;
+  const midY = (sourceY + targetY) / 2;
+  const path = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
+  return (
+    <g>
+      <BaseEdge id={id} path={path} style={style} />
+      <circle cx={midX} cy={midY} r={3.6} fill="#FFFFFF" stroke="#C4A46A" strokeWidth={1.8} />
+    </g>
+  );
 };
 
 const MemberNodeCard: React.FC<NodeProps<Node<MemberNodeData>>> = ({ data }) => {
@@ -235,6 +302,7 @@ const nodeTypes = {
 
 const edgeTypes = {
   coupleChild: CoupleChildEdge,
+  pedigreeStep: PedigreeStepEdge,
   spouseArc: SpouseArcEdge,
 };
 
@@ -359,10 +427,11 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
     const posY = new Map<string, number>();
     const CARD_W = 196;
     const CARD_H = 112;
-    const GAP_X = 64;
-    const GAP_SPOUSE = 56;
-    const GEN_STEP = direction === 'vertical' ? 182 : 290;
-    const SIB_STEP = direction === 'vertical' ? CARD_W + GAP_X : CARD_H + 46;
+    const isVertical = direction === 'vertical';
+    const CARD_MAIN = isVertical ? CARD_W : CARD_H;
+    const GAP_SPOUSE = isVertical ? 44 : 26;
+    const GAP_UNIT = isVertical ? 48 : 34;
+    const GEN_STEP = isVertical ? 215 : 300;
 
     const genYCoords = new Map<number, number>();
     let globalMinX = Number.MAX_SAFE_INTEGER;
@@ -416,59 +485,205 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
         });
       }
     } else {
+      // Hierarchical subtree-centered nuclear family layout (eliminates cross-branch edge tangles)
+      interface FamilyUnit {
+        id: string;
+        gen: number;
+        members: FamilyMember[];
+        primary: FamilyMember;
+        ownSpan: number;
+      }
+
+      const unitByMemberId = new Map<string, FamilyUnit>();
+      const allUnits: FamilyUnit[] = [];
+
       for (const g of sortedGens) {
-        const bucket = genBuckets.get(g) || [];
+        const bucket = [...(genBuckets.get(g) || [])];
+        // Process bloodline members (who have parents in tree) before parentless married-in spouses
         bucket.sort((a, b) => {
-          const pa = (parentsMap.get(a.id) || []).map((id) => posX.get(id)).filter((v): v is number => v !== undefined);
-          const pb = (parentsMap.get(b.id) || []).map((id) => posX.get(id)).filter((v): v is number => v !== undefined);
-          const avgA = pa.length ? pa.reduce((s, v) => s + v, 0) / pa.length : Number.MAX_SAFE_INTEGER;
-          const avgB = pb.length ? pb.reduce((s, v) => s + v, 0) / pb.length : Number.MAX_SAFE_INTEGER;
-          if (avgA !== avgB) return avgA - avgB;
+          const aHasP = (parentsMap.get(a.id) || []).some((pid) => memberById.has(pid) && !hiddenIds.has(pid)) ? 0 : 1;
+          const bHasP = (parentsMap.get(b.id) || []).some((pid) => memberById.has(pid) && !hiddenIds.has(pid)) ? 0 : 1;
+          if (aHasP !== bHasP) return aHasP - bHasP;
           return (a.dateOfBirth || '9999').localeCompare(b.dateOfBirth || '9999');
         });
 
-        const placed = new Set<string>();
-        const orderedUnits: FamilyMember[][] = [];
+        const placedInGen = new Set<string>();
         for (const m of bucket) {
-          if (placed.has(m.id)) continue;
-          placed.add(m.id);
-          const unit = [m];
+          if (placedInGen.has(m.id)) continue;
+          placedInGen.add(m.id);
+          const unitMembers = [m];
           for (const spId of spousesMap.get(m.id) || []) {
             const sp = memberById.get(spId);
-            if (sp && !placed.has(sp.id) && (gens.get(sp.id) ?? sp.generation ?? 1) === g && !hiddenIds.has(sp.id)) {
-              placed.add(sp.id);
-              unit.push(sp);
+            const spGen = sp ? (gens.get(sp.id) ?? sp.generation ?? 1) : -1;
+            if (sp && !placedInGen.has(sp.id) && spGen === g && !hiddenIds.has(sp.id)) {
+              placedInGen.add(sp.id);
+              unitMembers.push(sp);
             }
           }
-          orderedUnits.push(unit);
-        }
-
-        let cursor = 0;
-        const positionsInRow: Array<{ id: string; coord: number }> = [];
-        for (const unit of orderedUnits) {
-          for (let idx = 0; idx < unit.length; idx++) {
-            const m = unit[idx];
-            positionsInRow.push({ id: m.id, coord: cursor });
-            cursor += idx < unit.length - 1 ? (direction === 'vertical' ? CARD_W + GAP_SPOUSE : CARD_H + 26) : SIB_STEP;
+          const ownSpan =
+            unitMembers.length * CARD_MAIN + Math.max(0, unitMembers.length - 1) * GAP_SPOUSE;
+          const unit: FamilyUnit = {
+            id: `unit-${m.id}`,
+            gen: g,
+            members: unitMembers,
+            primary: m,
+            ownSpan,
+          };
+          allUnits.push(unit);
+          for (const um of unitMembers) {
+            unitByMemberId.set(um.id, unit);
           }
         }
+      }
 
-        const totalSpan = cursor - SIB_STEP + (direction === 'vertical' ? CARD_W : CARD_H);
-        const offset = totalSpan / 2;
+      const unitChildrenMap = new Map<string, FamilyUnit[]>();
+      const parentUnitOf = new Map<string, FamilyUnit>();
+      const rootUnits: FamilyUnit[] = [];
+
+      for (const u of allUnits) {
+        let bestParentUnit: FamilyUnit | undefined;
+        for (const um of u.members) {
+          const pIds = (parentsMap.get(um.id) || []).filter((pid) => !hiddenIds.has(pid) && unitByMemberId.has(pid));
+          for (const pid of pIds) {
+            const cand = unitByMemberId.get(pid)!;
+            if (cand.gen < u.gen && cand.id !== u.id) {
+              bestParentUnit = cand;
+              break;
+            }
+          }
+          if (bestParentUnit) break;
+        }
+        if (bestParentUnit) {
+          parentUnitOf.set(u.id, bestParentUnit);
+          const arr = unitChildrenMap.get(bestParentUnit.id) || [];
+          arr.push(u);
+          unitChildrenMap.set(bestParentUnit.id, arr);
+        } else {
+          rootUnits.push(u);
+        }
+      }
+
+      for (const arr of unitChildrenMap.values()) {
+        arr.sort((a, b) =>
+          (a.primary.dateOfBirth || '9999').localeCompare(b.primary.dateOfBirth || '9999')
+        );
+      }
+
+      const subtreeSpanCache = new Map<string, number>();
+      const getSubtreeSpan = (u: FamilyUnit, seen = new Set<string>()): number => {
+        if (subtreeSpanCache.has(u.id)) return subtreeSpanCache.get(u.id)!;
+        if (seen.has(u.id)) return u.ownSpan;
+        seen.add(u.id);
+        const kids = unitChildrenMap.get(u.id) || [];
+        if (kids.length === 0) {
+          subtreeSpanCache.set(u.id, u.ownSpan);
+          return u.ownSpan;
+        }
+        let kidsTotal = 0;
+        kids.forEach((ku, idx) => {
+          kidsTotal += getSubtreeSpan(ku, seen);
+          if (idx > 0) kidsTotal += GAP_UNIT;
+        });
+        const total = Math.max(u.ownSpan, kidsTotal);
+        subtreeSpanCache.set(u.id, total);
+        return total;
+      };
+
+      const countDescUnits = (u: FamilyUnit, seen = new Set<string>()): number => {
+        if (seen.has(u.id)) return 0;
+        seen.add(u.id);
+        const kids = unitChildrenMap.get(u.id) || [];
+        return 1 + kids.reduce((sum, ku) => sum + countDescUnits(ku, seen), 0);
+      };
+
+      rootUnits.sort((a, b) => {
+        if (a.gen !== b.gen) return a.gen - b.gen;
+        const dc = countDescUnits(b) - countDescUnits(a);
+        if (dc !== 0) return dc;
+        return (a.primary.dateOfBirth || '9999').localeCompare(b.primary.dateOfBirth || '9999');
+      });
+
+      const genCursor = new Map<number, number>();
+      const unitCenterCoord = new Map<string, number>();
+      const rawCoord = new Map<string, number>();
+      const placedUnits = new Set<string>();
+
+      const placeUnitTree = (u: FamilyUnit, bandLeft: number): number => {
+        if (placedUnits.has(u.id)) {
+          return unitCenterCoord.get(u.id) ?? bandLeft;
+        }
+        placedUnits.add(u.id);
+
+        const span = getSubtreeSpan(u);
+        const kids = unitChildrenMap.get(u.id) || [];
+
+        let targetCenter: number;
+        if (kids.length > 0) {
+          let kidsTotal = 0;
+          kids.forEach((ku, idx) => {
+            kidsTotal += getSubtreeSpan(ku);
+            if (idx > 0) kidsTotal += GAP_UNIT;
+          });
+          let childLeft = bandLeft + Math.max(0, (span - kidsTotal) / 2);
+          const childCenters: number[] = [];
+          for (const ku of kids) {
+            const kSpan = getSubtreeSpan(ku);
+            childCenters.push(placeUnitTree(ku, childLeft));
+            childLeft += kSpan + GAP_UNIT;
+          }
+          targetCenter = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
+        } else {
+          targetCenter = bandLeft + span / 2;
+        }
+
+        const minGenLeft = genCursor.get(u.gen) ?? -Infinity;
+        const unitLeft = Math.max(targetCenter - u.ownSpan / 2, minGenLeft);
+        let c = unitLeft;
+        u.members.forEach((m, idx) => {
+          rawCoord.set(m.id, c);
+          c += idx < u.members.length - 1 ? CARD_MAIN + GAP_SPOUSE : CARD_MAIN;
+        });
+        genCursor.set(u.gen, c + GAP_UNIT);
+
+        const actualCenter = unitLeft + u.ownSpan / 2;
+        unitCenterCoord.set(u.id, actualCenter);
+        return actualCenter;
+      };
+
+      let rootLeft = 0;
+      for (const ru of rootUnits) {
+        const span = getSubtreeSpan(ru);
+        const gStart = Math.max(rootLeft, genCursor.get(ru.gen) ?? rootLeft);
+        placeUnitTree(ru, gStart);
+        rootLeft = Math.max(rootLeft + span + GAP_UNIT * 1.4, (genCursor.get(ru.gen) ?? gStart) + GAP_UNIT * 0.4);
+      }
+
+      // Normalize centering around 0 on main axis
+      let minMain = Infinity;
+      let maxMain = -Infinity;
+      for (const v of rawCoord.values()) {
+        if (v < minMain) minMain = v;
+        if (v + CARD_MAIN > maxMain) maxMain = v + CARD_MAIN;
+      }
+      const centerShift = minMain !== Infinity ? (minMain + maxMain) / 2 : 0;
+
+      for (const g of sortedGens) {
         const genCoord = (g - 1) * GEN_STEP;
         genYCoords.set(g, genCoord);
+      }
 
-        for (const item of positionsInRow) {
-          const mainCoord = item.coord - offset;
-          if (direction === 'vertical') {
-            posX.set(item.id, mainCoord);
-            posY.set(item.id, genCoord);
-            if (mainCoord < globalMinX) globalMinX = mainCoord;
-          } else {
-            posX.set(item.id, genCoord);
-            posY.set(item.id, mainCoord);
-            if (genCoord < globalMinX) globalMinX = genCoord;
-          }
+      for (const m of visibleMembers) {
+        const g = gens.get(m.id) ?? m.generation ?? 1;
+        const genCoord = genYCoords.get(g) ?? (g - 1) * GEN_STEP;
+        const mainCoord = (rawCoord.get(m.id) ?? 0) - centerShift;
+        if (isVertical) {
+          posX.set(m.id, mainCoord);
+          posY.set(m.id, genCoord);
+          if (mainCoord < globalMinX) globalMinX = mainCoord;
+        } else {
+          posX.set(m.id, genCoord);
+          posY.set(m.id, mainCoord);
+          if (genCoord < globalMinX) globalMinX = genCoord;
         }
       }
     }
@@ -546,41 +761,68 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
         const parentId = r.memberAId;
         const childId = r.memberBId;
 
-        // Deduplicate two co-parent spouse lines into one clean midpoint curve in vertical generation view
+        // Deduplicate two co-parent spouse lines into ONE clean orthogonal union stem in both Vertical & Horizontal modes
         const childParents = (parentsMap.get(childId) || []).filter((pid) => !hiddenIds.has(pid));
         const partnerParent = childParents.find(
           (pid) => pid !== parentId && (spousesMap.get(parentId) || []).includes(pid)
         );
 
-        if (partnerParent && viewMode === 'generation' && direction === 'vertical') {
+        if (partnerParent && viewMode === 'generation') {
           const pairKey = `${[parentId, partnerParent].sort().join('_')}->${childId}`;
           if (emittedCoupleChildKeys.has(pairKey)) continue;
           emittedCoupleChildKeys.add(pairKey);
 
-          const ax = (posX.get(parentId) ?? 0) + CARD_W / 2;
-          const bx = (posX.get(partnerParent) ?? 0) + CARD_W / 2;
-          const ay = posY.get(parentId) ?? 0;
-          const by = posY.get(partnerParent) ?? 0;
+          const coupleOnPath =
+            onPath || (highlightSet.has(partnerParent) && highlightSet.has(childId));
 
-          if (Math.abs(ay - by) < 20) {
-            const anchorX = (ax + bx) / 2;
-            const anchorY = ay + 52;
-            const coupleOnPath =
-              onPath || (highlightSet.has(partnerParent) && highlightSet.has(childId));
-
-            rfEdges.push({
-              id: `couple-${pairKey}`,
-              source: parentId,
-              target: childId,
-              type: 'coupleChild',
-              data: { anchorX, anchorY },
-              style: {
-                stroke: coupleOnPath ? '#C4A46A' : '#193D32',
-                strokeOpacity: coupleOnPath ? 1 : 0.78,
-                strokeWidth: coupleOnPath ? 2.8 : 1.75,
-              },
-            });
-            continue;
+          if (isVertical) {
+            const ax = (posX.get(parentId) ?? 0) + CARD_W / 2;
+            const bx = (posX.get(partnerParent) ?? 0) + CARD_W / 2;
+            const ay = posY.get(parentId) ?? 0;
+            const by = posY.get(partnerParent) ?? 0;
+            if (Math.abs(ay - by) < 20) {
+              const anchorX = (ax + bx) / 2;
+              const anchorY = ay + CARD_H / 2;
+              const targetY = posY.get(childId) ?? ay + GEN_STEP;
+              const busCoord = Math.max(ay + CARD_H + 36, targetY - 40);
+              rfEdges.push({
+                id: `couple-${pairKey}`,
+                source: parentId,
+                target: childId,
+                type: 'coupleChild',
+                data: { anchorX, anchorY, busCoord, direction: 'vertical' },
+                style: {
+                  stroke: coupleOnPath ? '#C4A46A' : '#193D32',
+                  strokeOpacity: coupleOnPath ? 1 : 0.78,
+                  strokeWidth: coupleOnPath ? 2.8 : 1.75,
+                },
+              });
+              continue;
+            }
+          } else {
+            const ax = posX.get(parentId) ?? 0;
+            const bx = posX.get(partnerParent) ?? 0;
+            const ay = (posY.get(parentId) ?? 0) + CARD_H / 2;
+            const by = (posY.get(partnerParent) ?? 0) + CARD_H / 2;
+            if (Math.abs(ax - bx) < 20) {
+              const anchorX = ax + CARD_W / 2;
+              const anchorY = (ay + by) / 2;
+              const targetX = posX.get(childId) ?? ax + GEN_STEP;
+              const busCoord = Math.max(ax + CARD_W + 40, targetX - 42);
+              rfEdges.push({
+                id: `couple-${pairKey}`,
+                source: parentId,
+                target: childId,
+                type: 'coupleChild',
+                data: { anchorX, anchorY, busCoord, direction: 'horizontal' },
+                style: {
+                  stroke: coupleOnPath ? '#C4A46A' : '#193D32',
+                  strokeOpacity: coupleOnPath ? 1 : 0.78,
+                  strokeWidth: coupleOnPath ? 2.8 : 1.75,
+                },
+              });
+              continue;
+            }
           }
         }
 
@@ -588,7 +830,7 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
           id: r.id,
           source: parentId,
           target: childId,
-          type: 'default',
+          type: 'pedigreeStep',
           style: {
             stroke: onPath ? '#C4A46A' : r.subtype === 'adoptive' ? '#414845' : '#193D32',
             strokeOpacity: onPath ? 1 : 0.75,
@@ -599,20 +841,20 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
           labelStyle: { fontSize: 10, fill: '#414845' },
         });
       } else if (r.type === 'spouse') {
-        const ax = posX.get(r.memberAId) ?? 0;
-        const bx = posX.get(r.memberBId) ?? 0;
-        const [leftId, rightId] = ax <= bx ? [r.memberAId, r.memberBId] : [r.memberBId, r.memberAId];
+        const aMain = isVertical ? (posX.get(r.memberAId) ?? 0) : (posY.get(r.memberAId) ?? 0);
+        const bMain = isVertical ? (posX.get(r.memberBId) ?? 0) : (posY.get(r.memberBId) ?? 0);
+        const [firstId, secondId] = aMain <= bMain ? [r.memberAId, r.memberBId] : [r.memberBId, r.memberAId];
         rfEdges.push({
           id: r.id,
-          source: leftId,
+          source: firstId,
           sourceHandle: 'spouse-right',
-          target: rightId,
+          target: secondId,
           targetHandle: 'spouse-left',
-          type: viewMode === 'generation' && direction === 'vertical' ? 'spouseArc' : 'default',
+          type: viewMode === 'generation' ? 'spouseArc' : 'default',
           style: {
             stroke: '#C4A46A',
-            strokeWidth: onPath ? 2.8 : 1.6,
-            strokeDasharray: r.subtype === 'divorced' ? '3 5' : '4 4',
+            strokeWidth: onPath ? 2.8 : 1.8,
+            strokeDasharray: r.subtype === 'divorced' ? '3 5' : undefined,
           },
           label: r.subtype === 'divorced' ? 'former' : undefined,
           labelStyle: { fontSize: 10, fill: '#9A7A3E' },
@@ -801,6 +1043,21 @@ const InnerTree: React.FC<FamilyTreeCanvasProps> = ({
           <Maximize2 className="h-3.5 w-3.5 text-[#414845] dark:text-[#A5B9A5]" />
           {lang === 'kn' ? 'ಪರದೆಗೆ ಹೊಂದಿಸಿ' : 'Fit to Screen'}
         </button>
+
+        {onToggleDirection && viewMode === 'generation' && (
+          <>
+            <span className="mx-1 h-4 w-px bg-[#C1C8C3]/60 dark:bg-[#2E3A33]" />
+            <button
+              type="button"
+              onClick={onToggleDirection}
+              title={direction === 'vertical' ? 'Switch to Horizontal tree' : 'Switch to Top-Down tree'}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[#252923] hover:bg-[#F5F4EF] cursor-pointer dark:text-[#F5F4EF] dark:hover:bg-[#2A352E]"
+            >
+              <Rows3 className="h-3.5 w-3.5 text-[#414845] dark:text-[#A5B9A5]" />
+              {direction === 'vertical' ? (lang === 'kn' ? 'ಲಂಬ' : 'Top–Down') : lang === 'kn' ? 'ಅಡ್ಡ' : 'Left–Right'}
+            </button>
+          </>
+        )}
 
         {onToggleFocusMode && (
           <>
